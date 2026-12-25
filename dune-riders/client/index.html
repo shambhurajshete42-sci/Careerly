@@ -174,16 +174,85 @@
 
       .controls {
         position: absolute;
-        left: 16px;
+        left: 50%;
+        transform: translateX(-50%);
         bottom: 16px;
-        padding: 10px 14px;
+        padding: 8px 14px;
         border-radius: 10px;
         background: rgba(24, 14, 10, 0.56);
         border: 1px solid rgba(255, 200, 140, 0.2);
         backdrop-filter: blur(8px);
-        font-size: 0.75rem;
-        line-height: 1.55;
+        font-size: 0.72rem;
+        white-space: nowrap;
         color: rgba(255, 240, 220, 0.9);
+      }
+
+      /* Minimap */
+      .minimap-wrap {
+        position: fixed;
+        left: 16px;
+        bottom: 16px;
+        padding: 6px;
+        border-radius: 14px;
+        background: rgba(20, 11, 8, 0.72);
+        border: 1px solid rgba(255, 200, 140, 0.3);
+        backdrop-filter: blur(10px);
+        z-index: 15;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        pointer-events: none;
+        transition: opacity 0.2s ease;
+      }
+
+      .minimap-wrap.hidden {
+        opacity: 0;
+      }
+
+      .minimap-zone {
+        font-size: 0.68rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ffbe76;
+        text-align: center;
+      }
+
+      .minimap-canvas {
+        display: block;
+        width: 186px;
+        height: 186px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 205, 150, 0.22);
+      }
+
+      .minimap-legend {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 0.62rem;
+        color: rgba(255, 232, 200, 0.78);
+        padding: 0 2px;
+      }
+
+      .minimap-legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .mm-main {
+        display: inline-block;
+        width: 10px;
+        height: 2px;
+        background: rgba(255, 244, 220, 0.7);
+      }
+
+      .mm-short {
+        display: inline-block;
+        width: 10px;
+        height: 0;
+        border-top: 2px dashed #ff9f1c;
       }
 
       kbd {
@@ -202,8 +271,8 @@
         position: fixed;
         top: 84px;
         left: 16px;
-        bottom: 84px;
-        width: 280px;
+        bottom: 248px;
+        width: 274px;
         display: flex;
         flex-direction: column;
         border-radius: 12px;
@@ -667,7 +736,7 @@
     <div class="hud hidden" id="hud">
       <div class="badge">
         <div class="title">Dune Riders</div>
-        <div class="subtitle" id="vehicle-label">Phase 3 · Dune Buggy · Seed 4242</div>
+        <div class="subtitle" id="vehicle-label">Stage A · Dune Buggy · Seed 4242</div>
       </div>
       <div class="mp-bar hidden" id="mp-bar">
         <div class="mp-pill">
@@ -687,7 +756,7 @@
       </div>
       <div class="controls">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows: Drive &nbsp;·&nbsp;
-        <kbd>Space</kbd>: Handbrake<br />
+        <kbd>Space</kbd>: Drift &nbsp;·&nbsp;
         <kbd>R</kbd>: Reset &nbsp;·&nbsp; <kbd>C</kbd>: Camera (<span id="cam-label">Chase</span>) &nbsp;·&nbsp;
         <kbd>T</kbd>: Tuning
       </div>

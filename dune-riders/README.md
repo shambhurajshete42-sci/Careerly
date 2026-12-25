@@ -2,12 +2,12 @@
 
 A 3D multiplayer off-road desert driving game built with **Three.js**, **TypeScript**, **Vite**, **Rapier3D** (raycast vehicle controller), and **Colyseus**.
 
-## Build Phases
-1. Phase 1: One vehicle (Dune Buggy) driving on procedurally generated seeded desert terrain.
-2. Phase 2: Tuned Dune Buggy handling with unified config (`shared/src/buggyTuning.ts`) and live tuning panel (`T`).
-3. **Phase 3 (Current):** Expanded `960m × 960m` desert with hard perimeter walls & fall safety-net, Colyseus multiplayer server, private room codes (up to 8 players), synced map seed, smooth interpolation, floating name tags, and disconnect/reconnect handling.
-4. Phase 4: Additional vehicles (4x4 Pickup, Monster Truck) & Checkpoint Race mode
-5. Phase 5: Effects, audio, sandstorms & UI polish
+## Build Roadmap
+- **Stage A (Current):** `1536m × 1536m` (~1.54 km × 1.54 km) chunked LOD desert (`64` chunks, 3 LOD levels with crack-free skirts) across 5 zones (**Open Dunes**, **Rocky Canyon**, **Oasis**, **Abandoned Village**, **Stunt Park**), alternate routes & risky shortcuts, hard perimeter walls, and live minimap.
+- **Stage B:** More vehicles (4x4 Pickup, Monster Truck, Rally Car, Rock Crawler) + selection UI with stat bars & colours.
+- **Stage C:** Server-controlled multiplayer checkpoints & results.
+- **Stage D:** Competition (races, countdown, nitro, stunts/near-misses, best lap, ghost car, leaderboard, catch-up).
+- **Stage E:** Quality polish (models, lighting, dust, tyre tracks, sandstorms, audio/music, pause & graphics settings).
 
 ## Setup & Run
 

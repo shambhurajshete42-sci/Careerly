@@ -12,6 +12,7 @@ import {
 } from './net/MultiplayerClient';
 import { PhysicsWorld } from './physics/PhysicsWorld';
 import { LobbyOverlay } from './ui/LobbyOverlay';
+import { Minimap, type MinimapMarker } from './ui/Minimap';
 import { TuningPanel } from './ui/TuningPanel';
 import { RemoteVehicle } from './vehicles/RemoteVehicle';
 import { createVehicleVisual, type VehicleVisual } from './vehicles/VehicleMesh';
@@ -51,19 +52,20 @@ async function bootstrap() {
   renderer.toneMappingExposure = 1.08;
   appEl.appendChild(renderer.domElement);
 
-  // Scene & camera (extended far clip for the 960x960m desert)
+  // Scene & camera (extended far clip for the 1.54km x 1.54km desert)
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(
     activeTuning.baseFov,
     window.innerWidth / window.innerHeight,
     0.3,
-    1800
+    2400
   );
 
   // Active world state
   let currentSeed = DEFAULT_SEED;
   let map: DesertMap = generateDesertMap(currentSeed);
   let desertRig: DesertSceneRig = buildDesertScene(scene, map);
+  const minimap = new Minimap(map);
   let physics: PhysicsWorld | null = null;
   let localVisual: VehicleVisual | null = null;
   const remoteVehicles = new Map<string, RemoteVehicle>();
@@ -130,6 +132,7 @@ async function bootstrap() {
     currentSeed = seed;
     map = generateDesertMap(seed);
     desertRig = buildDesertScene(scene, map);
+    minimap.setMap(map);
   };
 
   const cameraRig = new CameraRig();
@@ -191,6 +194,7 @@ async function bootstrap() {
 
     isPlaying = true;
     hudEl.classList.remove('hidden');
+    minimap.setVisible(true);
     mpBarEl.classList.toggle('hidden', !isMultiplayer);
     if (isMultiplayer) {
       mpCodeEl.textContent = activeRoomCode;
@@ -288,6 +292,7 @@ async function bootstrap() {
     isPlaying = false;
     isMultiplayer = false;
     hudEl.classList.add('hidden');
+    minimap.setVisible(false);
     mpBarEl.classList.add('hidden');
     tuningPanel.toggle(false);
     lobby.show();
@@ -336,6 +341,8 @@ async function bootstrap() {
     getState: () => snapshot,
     getTuning: () => activeTuning,
     getMapSize: () => WORLD_SIZE,
+    getChunkStats: () => desertRig.chunkManager.getStats(),
+    getZone: () => (snapshot ? map.getZoneName(snapshot.position.x, snapshot.position.z) : 'Open Dunes'),
     getRoomInfo: () => ({
       multiplayer: isMultiplayer,
       roomCode: activeRoomCode,
@@ -461,27 +468,42 @@ async function bootstrap() {
           surfacePillEl.textContent = snapshot.surface.toUpperCase();
           surfacePillEl.className = `surface-pill ${snapshot.surface}`;
           const airTag = snapshot.isAirborne ? ` · AIR ${snapshot.airTime.toFixed(1)}s` : '';
+          const cStats = desertRig.chunkManager.getStats();
           telemetryEl.innerHTML = [
-            `FPS: ${displayFps}`,
+            `FPS: ${displayFps} · ${(cStats.triangles / 1000).toFixed(1)}k tris`,
+            `LOD: ${cStats.lod0}/${cStats.lod1}/${cStats.lod2}`,
             `Cam: ${cameraRig.label} (${Math.round(camera.fov)}°)`,
             `Wheels: ${snapshot.groundedWheels}/4${airTag}`,
-            `Slip: ${Math.abs(snapshot.slipAngleDeg)}° · Steer: ${Math.round((snapshot.steerAngle * 180) / Math.PI)}°`,
             `Pos: ${Math.round(vehiclePos.x)}, ${Math.round(vehiclePos.y)}, ${Math.round(vehiclePos.z)}`,
           ].join('<br />');
+
+          // Compute yaw for minimap arrow & remote markers
+          const q = snapshot.quaternion;
+          const playerYaw = Math.atan2(
+            2 * (q.w * q.y + q.x * q.z),
+            1 - 2 * (q.y * q.y + q.z * q.z)
+          );
+          const remoteMarkers: MinimapMarker[] = [];
+          for (const rv of remoteVehicles.values()) {
+            const p = rv.visual.root.position;
+            const meta = playerMetas.get(rv.sessionId);
+            remoteMarkers.push({ x: p.x, z: p.z, color: meta?.color ?? '#38bdf8' });
+          }
+          minimap.update(vehiclePos.x, vehiclePos.z, playerYaw, localColor, remoteMarkers);
         }
       }
     } else {
       // Live animated sunset desert flyover behind the lobby overlay
-      const a = simTime * 0.14;
-      const fx = Math.sin(a) * 95;
-      const fz = 35 + Math.cos(a) * 95;
-      const fy = Math.max(24, map.getHeight(fx, fz) + 22);
+      const a = simTime * 0.12;
+      const fx = Math.sin(a) * 145;
+      const fz = 110 + Math.cos(a) * 145;
+      const fy = Math.max(38, map.getHeight(fx, fz) + 32);
       camera.position.set(fx, fy, fz);
-      camera.lookAt(0, 6, 30);
-      focusPos.set(0, 8, 30);
+      camera.lookAt(0, 8, 120);
+      focusPos.set(0, 10, 120);
     }
 
-    desertRig.update(simTime, focusPos);
+    desertRig.update(simTime, focusPos, frameDt);
     renderer.render(scene, camera);
   };
 
@@ -491,6 +513,7 @@ async function bootstrap() {
     window.removeEventListener('resize', onResize);
     input.dispose();
     lobby.dispose();
+    minimap.dispose();
     tuningPanel.dispose();
     clearWorldObjects();
     desertRig.dispose();

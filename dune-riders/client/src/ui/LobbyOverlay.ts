@@ -32,7 +32,7 @@ export class LobbyOverlay {
       <div class="lobby-card">
         <div class="lobby-eyebrow">MULTIPLAYER DESERT SANDBOX</div>
         <h1 class="lobby-title">Dune Riders</h1>
-        <p class="lobby-desc">Drive rolling dunes, rocky canyons, stunt ramps &amp; the oasis with up to 8 friends.</p>
+        <p class="lobby-desc">Explore 1.5km of Open Dunes, Rocky Canyon, Oasis, Abandoned Village &amp; Stunt Park with up to 8 friends.</p>
 
         <label class="lobby-label" for="dr-name">Driver Name</label>
         <input id="dr-name" class="lobby-input" type="text" maxlength="16" placeholder="e.g. SandFox" value="${this.escapeAttr(savedName)}" />

@@ -141,6 +141,44 @@ export class PhysicsWorld {
       this.addRampCollider(ramp);
     }
 
+    // 2b. Solid deck colliders for elevated platforms (stunt park tabletop, skybridge, oasis causeway)
+    for (const plat of this.map.platforms) {
+      const qy = Math.sin(plat.yaw / 2);
+      const qw = Math.cos(plat.yaw / 2);
+      const body = this.world.createRigidBody(
+        this.rapier.RigidBodyDesc.fixed()
+          .setTranslation(plat.position.x, plat.position.y, plat.position.z)
+          .setRotation({ x: 0, y: qy, z: 0, w: qw })
+      );
+      const col = this.rapier.ColliderDesc.cuboid(
+        plat.width / 2,
+        plat.thickness / 2,
+        plat.length / 2
+      )
+        .setFriction(1.05)
+        .setRestitution(0.04);
+      this.world.createCollider(col, body);
+    }
+
+    // 2c. Solid colliders for abandoned village adobe buildings & walls
+    for (const bldg of this.map.buildings) {
+      const qy = Math.sin(bldg.rotY / 2);
+      const qw = Math.cos(bldg.rotY / 2);
+      const body = this.world.createRigidBody(
+        this.rapier.RigidBodyDesc.fixed()
+          .setTranslation(bldg.x, bldg.y + bldg.height * 0.5 - 0.6, bldg.z)
+          .setRotation({ x: 0, y: qy, z: 0, w: qw })
+      );
+      const col = this.rapier.ColliderDesc.cuboid(
+        bldg.width / 2,
+        bldg.height / 2,
+        bldg.depth / 2
+      )
+        .setFriction(0.6)
+        .setRestitution(0.12);
+      this.world.createCollider(col, body);
+    }
+
     // 3. Static cylinder colliders for canyon rocks & boulders
     for (const rock of this.map.rocks) {
       const rockBody = this.world.createRigidBody(

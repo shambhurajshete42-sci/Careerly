@@ -69,6 +69,12 @@
         inset: 0;
         pointer-events: none;
         z-index: 10;
+        transition: opacity 0.25s ease;
+      }
+
+      .hud.hidden {
+        opacity: 0;
+        pointer-events: none;
       }
 
       .badge {
@@ -343,6 +349,313 @@
       .tp-btn.primary:hover {
         background: #ff8e47;
       }
+
+      /* Lobby Overlay */
+      .lobby-overlay {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: radial-gradient(circle at 50% 45%, rgba(25, 12, 8, 0.28), rgba(18, 8, 5, 0.72));
+        backdrop-filter: blur(4px);
+        z-index: 25;
+        transition: opacity 0.28s ease;
+      }
+
+      .lobby-overlay.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .lobby-card {
+        width: 100%;
+        max-width: 420px;
+        padding: 28px 26px 24px;
+        border-radius: 18px;
+        background: rgba(24, 13, 9, 0.84);
+        border: 1px solid rgba(255, 198, 130, 0.32);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.52);
+        backdrop-filter: blur(14px);
+      }
+
+      .lobby-eyebrow {
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        color: #ffbe76;
+      }
+
+      .lobby-title {
+        font-size: 2.35rem;
+        font-weight: 900;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        margin-top: 2px;
+        color: #fff6e6;
+      }
+
+      .lobby-desc {
+        font-size: 0.86rem;
+        line-height: 1.45;
+        color: rgba(255, 232, 205, 0.8);
+        margin: 6px 0 18px;
+      }
+
+      .lobby-label {
+        display: block;
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ffd39b;
+        margin-bottom: 6px;
+      }
+
+      .lobby-input {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 205, 150, 0.28);
+        background: rgba(255, 255, 255, 0.08);
+        color: #fff8ec;
+        font-size: 0.95rem;
+        outline: none;
+      }
+
+      .lobby-input:focus {
+        border-color: #ff9c54;
+        background: rgba(255, 255, 255, 0.12);
+      }
+
+      .lobby-actions {
+        display: flex;
+        gap: 10px;
+        margin-top: 14px;
+      }
+
+      .lobby-btn {
+        flex: 1;
+        padding: 11px 14px;
+        border-radius: 10px;
+        border: 1px solid transparent;
+        font-weight: 800;
+        font-size: 0.86rem;
+        letter-spacing: 0.04em;
+        cursor: pointer;
+        transition: transform 0.1s ease, filter 0.15s ease;
+      }
+
+      .lobby-btn:hover:not(:disabled) {
+        filter: brightness(1.08);
+      }
+
+      .lobby-btn:active:not(:disabled) {
+        transform: translateY(1px);
+      }
+
+      .lobby-btn:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+
+      .lobby-btn.primary {
+        background: linear-gradient(135deg, #ff8f3a, #e85a24);
+        color: #1c0f08;
+      }
+
+      .lobby-btn.accent {
+        background: #ffb74d;
+        color: #1c0f08;
+        flex: 0 0 120px;
+      }
+
+      .lobby-btn.ghost {
+        background: rgba(255, 255, 255, 0.09);
+        border-color: rgba(255, 205, 150, 0.28);
+        color: #fff2dc;
+        flex: 0 0 122px;
+      }
+
+      .lobby-divider {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 16px 0 12px;
+        font-size: 0.68rem;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        color: rgba(255, 224, 185, 0.62);
+      }
+
+      .lobby-divider::before,
+      .lobby-divider::after {
+        content: '';
+        flex: 1;
+        height: 1px;
+        background: rgba(255, 205, 150, 0.18);
+      }
+
+      .lobby-join-row {
+        display: flex;
+        gap: 10px;
+      }
+
+      .code-input {
+        text-transform: uppercase;
+        font-weight: 800;
+        letter-spacing: 0.24em;
+        text-align: center;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      }
+
+      .lobby-adv {
+        margin-top: 12px;
+        font-size: 0.74rem;
+        color: rgba(255, 224, 185, 0.76);
+      }
+
+      .lobby-adv summary {
+        cursor: pointer;
+        margin-bottom: 6px;
+      }
+
+      .lobby-status {
+        margin-top: 12px;
+        font-size: 0.78rem;
+        min-height: 1.1em;
+        color: #ffd39b;
+      }
+
+      .lobby-status.error {
+        color: #ff8a80;
+        font-weight: 600;
+      }
+
+      /* Multiplayer Bar */
+      .mp-bar {
+        position: absolute;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        pointer-events: auto;
+      }
+
+      .mp-bar.hidden {
+        display: none;
+      }
+
+      .mp-pill {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: rgba(22, 13, 9, 0.72);
+        border: 1px solid rgba(255, 200, 140, 0.28);
+        backdrop-filter: blur(8px);
+        font-size: 0.78rem;
+      }
+
+      .mp-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #9ca3af;
+      }
+
+      .mp-dot.connected {
+        background: #22c55e;
+        box-shadow: 0 0 8px #22c55e;
+      }
+
+      .mp-dot.connecting,
+      .mp-dot.reconnecting {
+        background: #fbbf24;
+      }
+
+      .mp-code-btn {
+        border: 1px solid rgba(255, 195, 120, 0.4);
+        background: rgba(255, 145, 55, 0.18);
+        color: #ffe2b8;
+        border-radius: 6px;
+        padding: 2px 8px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        cursor: pointer;
+      }
+
+      .mp-code-btn:hover {
+        background: rgba(255, 145, 55, 0.34);
+      }
+
+      .mp-leave-btn {
+        border: none;
+        background: rgba(255, 90, 90, 0.22);
+        color: #ffd0cc;
+        border-radius: 6px;
+        padding: 3px 9px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .mp-leave-btn:hover {
+        background: rgba(255, 90, 90, 0.4);
+      }
+
+      .mp-players {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 5px;
+        max-width: 480px;
+      }
+
+      .mp-player-chip {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: rgba(22, 13, 9, 0.62);
+        border: 1px solid rgba(255, 200, 140, 0.18);
+        font-size: 0.7rem;
+      }
+
+      .mp-seat-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+      }
+
+      .toast {
+        position: fixed;
+        top: 88px;
+        left: 50%;
+        transform: translateX(-50%) translateY(-8px);
+        padding: 8px 16px;
+        border-radius: 999px;
+        background: rgba(24, 14, 10, 0.86);
+        border: 1px solid rgba(255, 195, 120, 0.35);
+        font-size: 0.8rem;
+        color: #fff2dc;
+        opacity: 0;
+        pointer-events: none;
+        z-index: 28;
+        transition: opacity 0.2s ease, transform 0.2s ease;
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translateX(-50%) translateY(0);
+      }
     </style>
   </head>
   <body>
@@ -351,10 +664,20 @@
       <h1>Dune Riders</h1>
       <p id="loading-status">Initializing desert terrain &amp; Rapier physics...</p>
     </div>
-    <div class="hud">
+    <div class="hud hidden" id="hud">
       <div class="badge">
         <div class="title">Dune Riders</div>
-        <div class="subtitle" id="vehicle-label">Phase 1 · Dune Buggy · Seed 4242</div>
+        <div class="subtitle" id="vehicle-label">Phase 3 · Dune Buggy · Seed 4242</div>
+      </div>
+      <div class="mp-bar hidden" id="mp-bar">
+        <div class="mp-pill">
+          <span class="mp-dot" id="mp-dot"></span>
+          <span>ROOM</span>
+          <button class="mp-code-btn" id="mp-code" title="Click to copy room code">-----</button>
+          <span id="mp-count">0/8</span>
+          <button class="mp-leave-btn" id="mp-leave">Leave</button>
+        </div>
+        <div class="mp-players" id="mp-players"></div>
       </div>
       <div class="telemetry" id="telemetry">
         FPS: --<br />
@@ -376,6 +699,7 @@
         </div>
       </div>
     </div>
+    <div class="toast" id="toast"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

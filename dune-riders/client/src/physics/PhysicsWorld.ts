@@ -7,6 +7,7 @@ import {
 import {
   GRID_SEGMENTS,
   GRID_VERTS,
+  PLAYABLE_HALF,
   WORLD_SIZE,
   type DesertMap,
   type RampDef,
@@ -84,11 +85,24 @@ export class PhysicsWorld {
   private wasHandbraking = false;
   private recoveryTimer = 0;
   private prevGrounded = 4;
+  private spawnPos: { x: number; z: number; yaw: number } | null = null;
 
-  constructor(map: DesertMap, spec: VehicleSpec, initialTuning: BuggyTuning = DEFAULT_BUGGY_TUNING) {
+  constructor(
+    map: DesertMap,
+    spec: VehicleSpec,
+    initialTuning: BuggyTuning = DEFAULT_BUGGY_TUNING,
+    spawnOverride?: { x: number; z: number; yaw?: number }
+  ) {
     this.map = map;
     this.spec = spec;
     this.tuning = cloneBuggyTuning(initialTuning);
+    if (spawnOverride) {
+      this.spawnPos = {
+        x: spawnOverride.x,
+        z: spawnOverride.z,
+        yaw: spawnOverride.yaw ?? map.spawn.yaw,
+      };
+    }
   }
 
   getTuning(): BuggyTuning {
@@ -145,6 +159,22 @@ export class PhysicsWorld {
       );
       const col = RAPIER.ColliderDesc.cylinder(3.0 * palm.scale, 0.32 * palm.scale).setFriction(0.7);
       this.world.createCollider(col, palmBody);
+    }
+
+    // 4b. Hard invisible perimeter walls so vehicles can never climb out and fall off the map
+    const wallHalfH = 120;
+    const wallThick = 4;
+    const b = PLAYABLE_HALF;
+    const wallSpecs: Array<[number, number, number, number]> = [
+      [0, b + wallThick, b + wallThick * 2, wallThick],   // +Z wall
+      [0, -b - wallThick, b + wallThick * 2, wallThick],  // -Z wall
+      [b + wallThick, 0, wallThick, b + wallThick * 2],   // +X wall
+      [-b - wallThick, 0, wallThick, b + wallThick * 2],  // -X wall
+    ];
+    for (const [wx, wz, hx, hz] of wallSpecs) {
+      const wb = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(wx, 40, wz));
+      const wc = RAPIER.ColliderDesc.cuboid(hx, wallHalfH, hz).setFriction(0.2).setRestitution(0.35);
+      this.world.createCollider(wc, wb);
     }
 
     // 5. Verify heightfield axis alignment
@@ -207,15 +237,18 @@ export class PhysicsWorld {
   }
 
   private createVehicle(): void {
-    const { spawn } = this.map;
+    const sx = this.spawnPos?.x ?? this.map.spawn.x;
+    const sz = this.spawnPos?.z ?? this.map.spawn.z;
+    const sy = this.map.getHeight(sx, sz) + 1.8;
+    const yaw = this.spawnPos?.yaw ?? this.map.spawn.yaw;
     const { chassisHalfExtents } = this.spec;
 
-    const qy = Math.sin(spawn.yaw / 2);
-    const qw = Math.cos(spawn.yaw / 2);
+    const qy = Math.sin(yaw / 2);
+    const qw = Math.cos(yaw / 2);
 
     this.chassisBody = this.world.createRigidBody(
       this.rapier.RigidBodyDesc.dynamic()
-        .setTranslation(spawn.x, spawn.y, spawn.z)
+        .setTranslation(sx, sy, sz)
         .setRotation({ x: 0, y: qy, z: 0, w: qw })
         .setLinearDamping(this.tuning.linearDamping)
         .setAngularDamping(this.tuning.angularDamping)
@@ -298,9 +331,12 @@ export class PhysicsWorld {
       this.chassisBody.setTranslation({ x: cur.x, y: Math.max(cur.y + 1.5, groundY + 2.2), z: cur.z }, true);
       this.chassisBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     } else {
-      const s = this.map.spawn;
-      this.chassisBody.setTranslation({ x: s.x, y: s.y, z: s.z }, true);
-      this.chassisBody.setRotation({ x: 0, y: Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }, true);
+      const sx = this.spawnPos?.x ?? this.map.spawn.x;
+      const sz = this.spawnPos?.z ?? this.map.spawn.z;
+      const sy = this.map.getHeight(sx, sz) + 1.8;
+      const yaw = this.spawnPos?.yaw ?? this.map.spawn.yaw;
+      this.chassisBody.setTranslation({ x: sx, y: sy, z: sz }, true);
+      this.chassisBody.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }, true);
     }
 
     this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -312,6 +348,20 @@ export class PhysicsWorld {
   }
 
   step(dt: number, input: InputState): VehicleStateSnapshot {
+    // Safety net: clamp & recover if vehicle ever leaves playable bounds or falls beneath terrain
+    const pNow = this.chassisBody.translation();
+    if (
+      pNow.y < -25 ||
+      Math.abs(pNow.x) > PLAYABLE_HALF + 8 ||
+      Math.abs(pNow.z) > PLAYABLE_HALF + 8
+    ) {
+      const cx = Math.max(-PLAYABLE_HALF + 6, Math.min(PLAYABLE_HALF - 6, pNow.x));
+      const cz = Math.max(-PLAYABLE_HALF + 6, Math.min(PLAYABLE_HALF - 6, pNow.z));
+      this.chassisBody.setTranslation({ x: cx, y: this.map.getHeight(cx, cz) + 2.5, z: cz }, true);
+      this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+      this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    }
+
     if (input.reset) {
       this.resetVehicle(true);
     }

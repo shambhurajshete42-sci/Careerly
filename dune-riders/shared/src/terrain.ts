@@ -1,8 +1,9 @@
 import type { SurfaceType, Vec3 } from './types';
 
-export const WORLD_SIZE = 480;
+export const WORLD_SIZE = 960;
 export const WORLD_HALF = WORLD_SIZE / 2;
-export const GRID_SEGMENTS = 128; // 129 x 129 heightfield vertices (~3.75m cell size)
+export const PLAYABLE_HALF = WORLD_HALF - 28; // Hard invisible boundary stays safely inside the outer rim cliffs
+export const GRID_SEGMENTS = 192; // 193 x 193 heightfield vertices (5.0m cell size)
 export const GRID_VERTS = GRID_SEGMENTS + 1;
 export const CELL_SIZE = WORLD_SIZE / GRID_SEGMENTS;
 export const DEFAULT_SEED = 4242;
@@ -155,24 +156,24 @@ export function generateDesertMap(seed = DEFAULT_SEED): DesertMap {
   const rng = createRng(seed);
 
   // Place oasis in the forward-right quadrant so players glimpse palms from spawn
-  const oasisAngle = 0.55 + (rng() - 0.5) * 0.4;
-  const oasisDist = 115 + rng() * 25;
+  const oasisAngle = 0.55 + (rng() - 0.5) * 0.45;
+  const oasisDist = 185 + rng() * 55;
   const oasis: OasisDef = {
     centerX: Math.sin(oasisAngle) * oasisDist,
     centerZ: Math.cos(oasisAngle) * oasisDist,
-    waterRadius: 21,
-    greenRadius: 42,
+    waterRadius: 34,
+    greenRadius: 68,
     waterLevel: -0.6,
   };
 
-  // Place a dramatic rocky canyon corridor along the left-back-to-front sector
+  // Place a dramatic rocky canyon corridor along the left sector stretching deep across the desert
   const canyon: CanyonDef = {
-    centerX: -95 - rng() * 20,
-    startZ: -155,
-    endZ: 155,
-    width: 17,
-    amplitude: 22 + rng() * 10,
-    frequency: 0.022,
+    centerX: -165 - rng() * 45,
+    startZ: -310,
+    endZ: 310,
+    width: 22,
+    amplitude: 38 + rng() * 16,
+    frequency: 0.015,
     phase: rng() * Math.PI * 2,
   };
 
@@ -228,12 +229,12 @@ export function generateDesertMap(seed = DEFAULT_SEED): DesertMap {
       h = lerp(h, targetH, basinT * 0.95);
     }
 
-    // Outer natural desert mesa rim so nobody falls off the map edge
+    // Outer towering desert mesa rim so the world feels naturally walled in
     const edgeDist = Math.max(Math.abs(x), Math.abs(z));
-    const rimT = smoothRange(WORLD_HALF - 42, WORLD_HALF - 4, edgeDist);
+    const rimT = smoothRange(WORLD_HALF - 58, WORLD_HALF - 10, edgeDist);
     if (rimT > 0) {
-      const rimNoise = 0.7 + 0.6 * fbm(x * 0.03, z * 0.03, seed + 303, 3);
-      h += rimT * rimT * 36 * rimNoise;
+      const rimNoise = 0.78 + 0.48 * fbm(x * 0.022, z * 0.022, seed + 303, 3);
+      h += rimT * rimT * 62 * rimNoise;
     }
 
     return h;
@@ -317,12 +318,17 @@ export function generateDesertMap(seed = DEFAULT_SEED): DesertMap {
   // Stunt ramps placed across landmarks (first ramp directly ahead of spawn!)
   const rampDefsRaw: Array<{ id: string; x: number; z: number; width: number; length: number; height: number; yaw: number; material: 'wood' | 'rock' }> = [
     { id: 'spawn-jump', x: 0, z: 32, width: 7.5, length: 12, height: 3.1, yaw: 0, material: 'wood' },
-    { id: 'dune-kicker', x: 26, z: 78, width: 8.5, length: 14, height: 4.1, yaw: 0.35, material: 'wood' },
-    { id: 'oasis-launch', x: oasis.centerX - 30, z: oasis.centerZ - 26, width: 7.5, length: 13, height: 3.6, yaw: 0.72, material: 'wood' },
-    { id: 'canyon-entry', x: canyonCenterAtZ(-55), z: -55, width: 8.5, length: 13, height: 3.4, yaw: 0, material: 'rock' },
-    { id: 'canyon-mid', x: canyonCenterAtZ(28), z: 28, width: 8, length: 14, height: 3.9, yaw: 0.12, material: 'rock' },
-    { id: 'north-mega', x: 85, z: -48, width: 9.5, length: 16, height: 5.0, yaw: -0.9, material: 'rock' },
-    { id: 'west-ridge', x: -24, z: 125, width: 8, length: 13, height: 3.7, yaw: 2.8, material: 'wood' },
+    { id: 'dune-kicker', x: 32, z: 95, width: 8.5, length: 14, height: 4.1, yaw: 0.35, material: 'wood' },
+    { id: 'oasis-launch', x: oasis.centerX - 42, z: oasis.centerZ - 36, width: 8, length: 14, height: 3.9, yaw: 0.72, material: 'wood' },
+    { id: 'oasis-exit', x: oasis.centerX + 46, z: oasis.centerZ + 38, width: 8.5, length: 14, height: 4.2, yaw: 0.85, material: 'rock' },
+    { id: 'canyon-entry', x: canyonCenterAtZ(-125), z: -125, width: 9, length: 14, height: 3.8, yaw: 0, material: 'rock' },
+    { id: 'canyon-mid', x: canyonCenterAtZ(28), z: 28, width: 8.5, length: 14, height: 4.2, yaw: 0.12, material: 'rock' },
+    { id: 'canyon-exit', x: canyonCenterAtZ(185), z: 185, width: 9, length: 15, height: 4.5, yaw: -0.08, material: 'rock' },
+    { id: 'north-mega', x: 145, z: -110, width: 10, length: 17, height: 5.5, yaw: -0.9, material: 'rock' },
+    { id: 'east-roller', x: 245, z: 20, width: 9, length: 15, height: 4.6, yaw: 0.1, material: 'wood' },
+    { id: 'south-dune', x: -38, z: 245, width: 9, length: 15, height: 4.4, yaw: 2.9, material: 'wood' },
+    { id: 'far-west', x: -305, z: -40, width: 9.5, length: 16, height: 5.0, yaw: 1.4, material: 'rock' },
+    { id: 'south-east', x: 220, z: -260, width: 9.5, length: 16, height: 4.8, yaw: -2.2, material: 'wood' },
   ];
 
   const ramps: RampDef[] = rampDefsRaw.map((r) => ({
@@ -337,23 +343,23 @@ export function generateDesertMap(seed = DEFAULT_SEED): DesertMap {
 
   // Deterministic rock spires and boulders around canyon rim & desert outcrops
   const rocks: RockDef[] = [];
-  for (let i = 0; i < 110; i++) {
-    const x = (rng() - 0.5) * (WORLD_SIZE - 90);
-    const z = (rng() - 0.5) * (WORLD_SIZE - 90);
+  for (let i = 0; i < 230; i++) {
+    const x = (rng() - 0.5) * (WORLD_SIZE - 130);
+    const z = (rng() - 0.5) * (WORLD_SIZE - 130);
     // Keep spawn area and ramp lanes clear
-    if (Math.hypot(x, z - 16) < 38) continue;
+    if (Math.hypot(x, z - 16) < 42) continue;
     if (Math.hypot(x - oasis.centerX, z - oasis.centerZ) < oasis.greenRadius) continue;
-    if (z > canyon.startZ && z < canyon.endZ && Math.abs(x - canyonCenterAtZ(z)) < canyon.width + 6) continue;
-    if (ramps.some((r) => Math.hypot(x - r.position.x, z - r.position.z) < 18)) continue;
+    if (z > canyon.startZ && z < canyon.endZ && Math.abs(x - canyonCenterAtZ(z)) < canyon.width + 8) continue;
+    if (ramps.some((r) => Math.hypot(x - r.position.x, z - r.position.z) < 20)) continue;
 
     const nearCanyonWall =
-      z > canyon.startZ - 20 &&
-      z < canyon.endZ + 20 &&
-      Math.abs(x - canyonCenterAtZ(z)) > canyon.width + 8 &&
-      Math.abs(x - canyonCenterAtZ(z)) < canyon.width + 48;
+      z > canyon.startZ - 25 &&
+      z < canyon.endZ + 25 &&
+      Math.abs(x - canyonCenterAtZ(z)) > canyon.width + 10 &&
+      Math.abs(x - canyonCenterAtZ(z)) < canyon.width + 58;
 
-    const radius = nearCanyonWall ? 3.5 + rng() * 5.2 : 1.6 + rng() * 3.8;
-    const height = nearCanyonWall ? 5.0 + rng() * 11.0 : 1.8 + rng() * 5.5;
+    const radius = nearCanyonWall ? 4.0 + rng() * 6.5 : 1.8 + rng() * 4.5;
+    const height = nearCanyonWall ? 6.0 + rng() * 14.0 : 2.0 + rng() * 6.8;
     rocks.push({
       x,
       y: getHeight(x, z),
@@ -365,12 +371,12 @@ export function generateDesertMap(seed = DEFAULT_SEED): DesertMap {
     });
   }
 
-  // Deterministic palm grove ringing the oasis shore
+  // Deterministic palm grove ringing the larger oasis shore
   const palms: PalmDef[] = [];
-  const palmCount = 26;
+  const palmCount = 40;
   for (let i = 0; i < palmCount; i++) {
     const angle = (i / palmCount) * Math.PI * 2 + (rng() - 0.5) * 0.28;
-    const dist = oasis.waterRadius + 3.5 + rng() * 13.5;
+    const dist = oasis.waterRadius + 4.0 + rng() * 22.0;
     const x = oasis.centerX + Math.cos(angle) * dist;
     const z = oasis.centerZ + Math.sin(angle) * dist;
     palms.push({

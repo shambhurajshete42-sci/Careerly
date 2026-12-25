@@ -19,16 +19,16 @@ export interface DesertSceneRig {
 export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertSceneRig {
   const disposables: Array<{ dispose(): void }> = [];
 
-  // Warm sunset distance fog
+  // Warm sunset distance fog (softened for the huge 960x960m desert)
   const fogColor = new THREE.Color('#df8b57');
   scene.background = fogColor;
-  scene.fog = new THREE.FogExp2('#df8b57', 0.0042);
+  scene.fog = new THREE.FogExp2('#df8b57', 0.0025);
 
   // Sun direction (low golden-hour sunset ahead-right/left for dramatic dune relief)
   const sunDir = new THREE.Vector3(-0.62, 0.31, 0.72).normalize();
 
   // Procedural sunset sky dome
-  const skyGeo = new THREE.SphereGeometry(620, 32, 20);
+  const skyGeo = new THREE.SphereGeometry(1280, 32, 20);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -463,14 +463,14 @@ function createDistantMesas(seed: number, disposables: Array<{ dispose(): void }
   const geo = new THREE.CylinderGeometry(14, 34, 1, 7);
   disposables.push(mat, geo);
 
-  const count = 16;
+  const count = 24;
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2 + ((seed + i * 37) % 10) * 0.03;
-    const dist = WORLD_HALF + 85 + ((i * 53) % 60);
-    const h = 38 + ((i * 29) % 44);
+    const dist = WORLD_HALF + 135 + ((i * 53) % 110);
+    const h = 58 + ((i * 29) % 68);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(Math.cos(a) * dist, h * 0.42, Math.sin(a) * dist);
-    mesh.scale.set(1.2 + (i % 3) * 0.55, h, 1 + ((i + 1) % 3) * 0.45);
+    mesh.scale.set(1.8 + (i % 3) * 0.7, h, 1.4 + ((i + 1) % 3) * 0.6);
     mesh.rotation.y = i * 1.1;
     group.add(mesh);
   }

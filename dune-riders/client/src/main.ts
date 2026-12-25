@@ -5,6 +5,7 @@ import { DEFAULT_SEED, WORLD_SIZE, generateDesertMap, type DesertMap } from '@sh
 import type { VehicleId } from '@shared/types';
 import { VEHICLE_SPECS, createTuningForVehicle } from '@shared/vehicles';
 import { CameraRig } from './camera/CameraRig';
+import { DesertEffects } from './effects/DesertEffects';
 import { InputManager } from './input/InputManager';
 import {
   MultiplayerClient,
@@ -33,6 +34,7 @@ async function bootstrap() {
   const loadingStatusEl = document.getElementById('loading-status')!;
   const hudEl = document.getElementById('hud')!;
   const speedEl = document.getElementById('speed-value')!;
+  const speedArcEl = document.getElementById('speed-arc-fill') as SVGCircleElement | null;
   const surfacePillEl = document.getElementById('surface-pill')!;
   const telemetryEl = document.getElementById('telemetry')!;
   const camLabelEl = document.getElementById('cam-label')!;
@@ -56,7 +58,7 @@ async function bootstrap() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.12;
   appEl.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -65,6 +67,7 @@ async function bootstrap() {
   let currentSeed = DEFAULT_SEED;
   let map: DesertMap = generateDesertMap(currentSeed);
   let desertRig: DesertSceneRig = buildDesertScene(scene, map);
+  let effects: DesertEffects = new DesertEffects(scene, desertRig.textures);
   const minimap = new Minimap(map);
   let physics: PhysicsWorld | null = null;
   let localVisual: VehicleVisual | null = null;
@@ -131,11 +134,13 @@ async function bootstrap() {
 
   const rebuildDesert = (seed: number) => {
     if (seed === currentSeed) return;
+    effects.dispose(scene);
     desertRig.dispose();
     while (scene.children.length > 0) scene.remove(scene.children[0]);
     currentSeed = seed;
     map = generateDesertMap(seed);
     desertRig = buildDesertScene(scene, map);
+    effects = new DesertEffects(scene, desertRig.textures);
     minimap.setMap(map);
   };
 
@@ -158,7 +163,7 @@ async function bootstrap() {
       scene.remove(localVisual.root);
       for (const w of localVisual.wheelMeshes) scene.remove(w);
       localVisual.dispose();
-      localVisual = createVehicleVisual(coloredSpec);
+      localVisual = createVehicleVisual(coloredSpec, desertRig.textures);
       scene.add(localVisual.root);
       for (const w of localVisual.wheelMeshes) scene.add(w);
       updateBadgeLabel();
@@ -211,7 +216,7 @@ async function bootstrap() {
     physics = new PhysicsWorld(map, spec, activeTuning, spawnOverride);
     await physics.init();
 
-    localVisual = createVehicleVisual(spec);
+    localVisual = createVehicleVisual(spec, desertRig.textures);
     scene.add(localVisual.root);
     for (const w of localVisual.wheelMeshes) scene.add(w);
 
@@ -237,7 +242,7 @@ async function bootstrap() {
       playerMetas.set(meta.sessionId, meta);
       renderPlayerList();
       if (isLocal || remoteVehicles.has(meta.sessionId)) return;
-      const rv = new RemoteVehicle(meta.sessionId, meta.name, meta.color, resolveSpec(meta.vehicleId), scene);
+      const rv = new RemoteVehicle(meta.sessionId, meta.name, meta.color, resolveSpec(meta.vehicleId), scene, desertRig.textures);
       rv.pushSnapshot(initial, performance.now());
       rv.update(performance.now());
       remoteVehicles.set(meta.sessionId, rv);
@@ -249,7 +254,7 @@ async function bootstrap() {
       const spec = resolveSpec(meta.vehicleId);
       let rv = remoteVehicles.get(meta.sessionId);
       if (!rv) {
-        rv = new RemoteVehicle(meta.sessionId, meta.name, meta.color, spec, scene);
+        rv = new RemoteVehicle(meta.sessionId, meta.name, meta.color, spec, scene, desertRig.textures);
         remoteVehicles.set(meta.sessionId, rv);
       } else {
         rv.setMeta(meta.name, meta.color, meta.connected, spec);
@@ -428,6 +433,24 @@ async function bootstrap() {
           rollQuat.setFromAxisAngle(xAxis, ws.rotation);
           wm.quaternion.copy(vehicleQuat).multiply(steerQuat).multiply(rollQuat);
         }
+        // Animate control arms & coil-over suspension struts in real time!
+        localVisual.updateSuspension(snapshot.wheels);
+
+        // Emit sunlit golden dust plumes & persistent tyre tracks behind grounded wheels
+        const specNow = VEHICLE_SPECS[activeVehicleId];
+        effects.emitFromVehicle(
+          snapshot.wheels,
+          specNow.wheels.map((w) => w.width),
+          specNow.wheels.map((w) => w.radius),
+          snapshot.velocity,
+          snapshot.surface,
+          snapshot.isHandbraking || Math.abs(snapshot.slipAngleDeg) > 12,
+          (x, z) => map.getHeight(x, z),
+          (x, z) => map.getNormal(x, z),
+          frameDt,
+          true
+        );
+        effects.update(frameDt);
 
         if (isMultiplayer) {
           netSendAccum += frameDt;
@@ -464,6 +487,11 @@ async function bootstrap() {
         if (hudTimer >= 0.08) {
           hudTimer = 0;
           speedEl.textContent = String(snapshot.speedKmh);
+          if (speedArcEl) {
+            const pct = Math.min(1, snapshot.speedKmh / Math.max(80, VEHICLE_SPECS[activeVehicleId].maxSpeedKmh));
+            const arcLen = 302;
+            speedArcEl.style.strokeDashoffset = String(arcLen * (1 - pct * 0.78));
+          }
           surfacePillEl.textContent = snapshot.surface.toUpperCase();
           surfacePillEl.className = `surface-pill ${snapshot.surface}`;
           const wTotal = VEHICLE_SPECS[activeVehicleId].wheels.length;
@@ -512,6 +540,7 @@ async function bootstrap() {
     minimap.dispose();
     tuningPanel.dispose();
     clearWorldObjects();
+    effects.dispose(scene);
     desertRig.dispose();
     renderer.dispose();
   });

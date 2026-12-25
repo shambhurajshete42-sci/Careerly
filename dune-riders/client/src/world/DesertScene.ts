@@ -8,37 +8,42 @@ import {
   type RampDef,
   type RockDef,
 } from '@shared/terrain';
+import { createDesertTextures, type DesertTextures } from './ProceduralTextures';
 import { TerrainChunkManager } from './TerrainChunkManager';
 
 export interface DesertSceneRig {
   sunLight: THREE.DirectionalLight;
   chunkManager: TerrainChunkManager;
+  textures: DesertTextures;
   update(time: number, focusPos: THREE.Vector3, dt?: number): void;
   dispose(): void;
 }
 
 export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertSceneRig {
   const disposables: Array<{ dispose(): void }> = [];
+  const textures = createDesertTextures();
 
-  // Warm sunset distance fog tuned for a huge 1.54km x 1.54km open desert
-  const fogColor = new THREE.Color('#df8b57');
+  // Golden-hour warm desert fog
+  const fogColor = new THREE.Color('#de9362');
   scene.background = fogColor;
-  scene.fog = new THREE.FogExp2('#df8b57', 0.00175);
+  scene.fog = new THREE.FogExp2('#de9362', 0.00145);
 
-  const sunDir = new THREE.Vector3(-0.62, 0.31, 0.72).normalize();
+  const sunDir = new THREE.Vector3(-0.08, 0.2, 0.97).normalize(); // low radiant sun ahead just like reference!
 
-  // Procedural sunset sky dome
-  const skyGeo = new THREE.SphereGeometry(1850, 32, 20);
+  // Dramatic sunset sky dome with procedural FBM clouds & golden sun-rimmed edges
+  const skyGeo = new THREE.SphereGeometry(1900, 40, 24);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
       uSunDir: { value: sunDir.clone() },
-      uZenithColor: { value: new THREE.Color('#2c325e') },
-      uMidColor: { value: new THREE.Color('#c85f4b') },
-      uHorizonColor: { value: new THREE.Color('#f7b16a') },
-      uSunColor: { value: new THREE.Color('#fff2c4') },
+      uTime: { value: 0 },
+      uZenithColor: { value: new THREE.Color('#3b4682') },
+      uMidColor: { value: new THREE.Color('#c86862') },
+      uHorizonColor: { value: new THREE.Color('#ffd093') },
+      uCloudTint: { value: new THREE.Color('#7a5375') },
+      uSunColor: { value: new THREE.Color('#fff4cf') },
     },
     vertexShader: `
       varying vec3 vWorldDir;
@@ -50,19 +55,60 @@ export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertScen
     `,
     fragmentShader: `
       uniform vec3 uSunDir;
+      uniform float uTime;
       uniform vec3 uZenithColor;
       uniform vec3 uMidColor;
       uniform vec3 uHorizonColor;
+      uniform vec3 uCloudTint;
       uniform vec3 uSunColor;
       varying vec3 vWorldDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise(p);
+          p *= 2.04;
+          a *= 0.5;
+        }
+        return v;
+      }
+
       void main() {
         vec3 dir = normalize(vWorldDir);
         float h = clamp(dir.y, 0.0, 1.0);
-        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.32, h));
-        col = mix(col, uZenithColor, smoothstep(0.24, 0.88, h));
+        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
+        col = mix(col, uZenithColor, smoothstep(0.2, 0.85, h));
+
+        // Layered sunset cirrus clouds
+        if (dir.y > 0.02) {
+          vec2 uv = dir.xz / (dir.y + 0.16) * 0.9 + vec2(uTime * 0.004, 0.0);
+          float c = fbm(uv * 1.45);
+          float cMask = smoothstep(0.45, 0.78, c) * smoothstep(0.02, 0.18, dir.y) * (1.0 - smoothstep(0.65, 0.96, dir.y));
+          float sunDot = max(dot(dir, uSunDir), 0.0);
+          vec3 litCloud = mix(uCloudTint, vec3(1.0, 0.74, 0.52), 0.45 + pow(sunDot, 3.0) * 0.55);
+          col = mix(col, litCloud, cMask * 0.78);
+        }
+
+        // Radiant sun halo & crisp disc
         float sunAmt = max(dot(dir, uSunDir), 0.0);
-        col += uSunColor * pow(sunAmt, 14.0) * 0.38;
-        col += vec3(1.0, 0.96, 0.86) * smoothstep(0.9965, 0.9988, sunAmt) * 1.4;
+        col += uSunColor * pow(sunAmt, 10.0) * 0.45;
+        col += vec3(1.0, 0.94, 0.8) * pow(sunAmt, 64.0) * 0.7;
+        col += vec3(1.0, 0.98, 0.92) * smoothstep(0.9972, 0.999, sunAmt) * 1.65;
+
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -71,42 +117,52 @@ export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertScen
   scene.add(sky);
   disposables.push(skyGeo, skyMat);
 
-  // Lights
-  const hemiLight = new THREE.HemisphereLight('#ffc68d', '#6e3a24', 1.15);
+  // Balanced sunset lighting (warm key sun + cool lavender-blue sky bounce + warm sand ground bounce)
+  const hemiLight = new THREE.HemisphereLight('#ffd1a3', '#6b4232', 1.25);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight('#ffd096', 2.4);
-  sunLight.position.copy(sunDir).multiplyScalar(160);
+  const sunLight = new THREE.DirectionalLight('#ffd7a1', 2.65);
+  sunLight.position.copy(sunDir).multiplyScalar(180);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.near = 20;
-  sunLight.shadow.camera.far = 380;
-  const shadowExtent = 96;
+  sunLight.shadow.camera.far = 420;
+  const shadowExtent = 104;
   sunLight.shadow.camera.left = -shadowExtent;
   sunLight.shadow.camera.right = shadowExtent;
   sunLight.shadow.camera.top = shadowExtent;
   sunLight.shadow.camera.bottom = -shadowExtent;
   sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.04;
+  sunLight.shadow.normalBias = 0.05;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Chunked LOD terrain (8x8 = 64 chunks, 3 LOD levels, crack-free skirts)
-  const chunkManager = new TerrainChunkManager(map, new THREE.Vector3(map.spawn.x, map.spawn.y, map.spawn.z));
+  // Soft cool fill light from opposite side for richer vehicle contours & suspension visibility
+  const rimLight = new THREE.DirectionalLight('#93b4f5', 0.55);
+  rimLight.position.set(80, 90, -140);
+  scene.add(rimLight);
+
+  // Smooth textured chunked terrain
+  const chunkManager = new TerrainChunkManager(
+    map,
+    new THREE.Vector3(map.spawn.x, map.spawn.y, map.spawn.z),
+    textures
+  );
   scene.add(chunkManager.group);
 
-  // Oasis shimmering water
-  const waterGeo = new THREE.CircleGeometry(map.oasis.waterRadius + 4.5, 32);
+  // Reflective shimmering Oasis water with scrolling ripple bump map
+  const waterGeo = new THREE.CircleGeometry(map.oasis.waterRadius + 4.5, 48);
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.MeshStandardMaterial({
-    color: '#1da6a6',
-    emissive: '#0c3e45',
-    emissiveIntensity: 0.35,
-    roughness: 0.16,
-    metalness: 0.25,
+    color: '#259ca8',
+    emissive: '#0e3c4a',
+    emissiveIntensity: 0.25,
+    bumpMap: textures.waterBump,
+    bumpScale: 0.22,
+    roughness: 0.1,
+    metalness: 0.72,
     transparent: true,
-    opacity: 0.85,
-    flatShading: true,
+    opacity: 0.88,
   });
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.set(map.oasis.centerX, map.oasis.waterLevel, map.oasis.centerZ);
@@ -114,43 +170,38 @@ export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertScen
   scene.add(waterMesh);
   disposables.push(waterGeo, waterMat);
 
-  const waterPosAttr = waterGeo.attributes.position as THREE.BufferAttribute;
-  const waterBaseY = new Float32Array(waterPosAttr.count);
-  for (let i = 0; i < waterPosAttr.count; i++) {
-    waterBaseY[i] = waterPosAttr.getY(i);
-  }
+  // Iconic massive Natural Stone Arch framing the desert vista right ahead-right of spawn!
+  scene.add(createNaturalStoneArch(52, 165, -0.35, map, textures, disposables));
+  // Second dramatic Stone Arch at the Rocky Canyon entrance
+  scene.add(createNaturalStoneArch(map.canyon.centerX, -155, 0.2, map, textures, disposables));
 
-  // Elevated platforms (Stunt Park tabletop, skybridge, Oasis wooden causeway)
-  for (const plat of map.platforms) {
-    scene.add(createPlatformMesh(plat, map, disposables));
-  }
+  // Glowing neon-blue Holographic Start / Checkpoint Gate (matches reference!)
+  const startGate = createHoloGate(0, 22, 0, map, textures, 15, disposables);
+  scene.add(startGate);
+  const stuntGate = createHoloGate(0, map.stuntPark.centerZ - 72, 0, map, textures, 18, disposables);
+  scene.add(stuntGate);
 
-  // Stunt ramps across all 5 zones
-  for (const ramp of map.ramps) {
-    scene.add(createRampMesh(ramp, disposables));
-  }
+  // Elevated platforms & ramps
+  for (const plat of map.platforms) scene.add(createPlatformMesh(plat, map, disposables));
+  for (const ramp of map.ramps) scene.add(createRampMesh(ramp, textures, disposables));
 
-  // Abandoned Village mud-brick adobe ruins & watchtower
-  scene.add(createVillageBuildings(map.buildings, disposables));
+  // Abandoned Village adobe buildings
+  scene.add(createVillageBuildings(map.buildings, textures, disposables));
 
-  // Rocky canyon spires & desert boulders
-  scene.add(createRocksGroup(map.rocks, disposables));
+  // Textured canyon rocks & spires
+  scene.add(createRocksGroup(map.rocks, textures, disposables));
 
-  // Oasis palm grove
+  // Lush Oasis palm grove
   scene.add(createPalmsGroup(map.palms, disposables));
 
-  // Distant sun-baked mesas outside the playable 1.54km rim
-  scene.add(createDistantMesas(map.seed, disposables));
+  // Distant sun-baked mesas
+  scene.add(createDistantMesas(map.seed, textures, disposables));
 
-  // Start banner & Stunt Park entrance arch
-  scene.add(createArch(0, 18, 0, map, '#ff7a29', 13, disposables));
-  scene.add(createArch(0, map.stuntPark.centerZ - 72, 0, map, '#f59e0b', 18, disposables));
-
-  // Zone / shortcut chevron signposts
+  // Roadside glowing directional chevrons
   for (const sign of [
-    { x: -165, z: 32, yaw: -Math.PI / 2, color: '#ef4444' }, // Canyon sign
-    { x: 145, z: 135, yaw: 0.72, color: '#14b8a6' },         // Oasis sign
-    { x: 170, z: -150, yaw: 2.35, color: '#d97706' },        // Village sign
+    { x: -165, z: 32, yaw: -Math.PI / 2, color: '#ef4444' },
+    { x: 145, z: 135, yaw: 0.72, color: '#14b8a6' },
+    { x: 170, z: -150, yaw: 2.35, color: '#d97706' },
   ]) {
     scene.add(createChevronSign(sign.x, sign.z, sign.yaw, sign.color, map, disposables));
   }
@@ -158,56 +209,159 @@ export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertScen
   return {
     sunLight,
     chunkManager,
+    textures,
     update(time: number, focusPos: THREE.Vector3, dt = 0.016) {
       sky.position.set(focusPos.x, 0, focusPos.z);
+      skyMat.uniforms.uTime.value = time;
       chunkManager.update(dt, focusPos);
+
+      // Animate scrolling water ripples
+      textures.waterBump.offset.x = (time * 0.025) % 1;
+      textures.waterBump.offset.y = (time * 0.018) % 1;
 
       const snap = 2.0;
       const fx = Math.round(focusPos.x / snap) * snap;
       const fz = Math.round(focusPos.z / snap) * snap;
       sunLight.target.position.set(fx, focusPos.y, fz);
       sunLight.position.set(
-        fx + sunDir.x * 160,
-        focusPos.y + sunDir.y * 160,
-        fz + sunDir.z * 160
+        fx + sunDir.x * 180,
+        focusPos.y + sunDir.y * 180,
+        fz + sunDir.z * 180
       );
-
-      for (let i = 0; i < waterPosAttr.count; i++) {
-        const vx = waterPosAttr.getX(i);
-        const vz = waterPosAttr.getZ(i);
-        if (Math.hypot(vx, vz) < map.oasis.waterRadius + 1.2) {
-          waterPosAttr.setY(
-            i,
-            waterBaseY[i] + Math.sin(time * 1.9 + vx * 0.16 + vz * 0.14) * 0.1
-          );
-        }
-      }
-      waterPosAttr.needsUpdate = true;
     },
     dispose() {
       chunkManager.dispose();
+      textures.dispose();
       for (const d of disposables) d.dispose();
     },
   };
 }
 
-function createPlatformMesh(
-  plat: PlatformDef,
+function createNaturalStoneArch(
+  x: number,
+  z: number,
+  yaw: number,
   map: DesertMap,
+  textures: DesertTextures,
   disposables: Array<{ dispose(): void }>
 ): THREE.Group {
+  const group = new THREE.Group();
+  const baseY = map.getHeight(x, z) - 2.0;
+  group.position.set(x, baseY, z);
+  group.rotation.y = yaw;
+
+  const archMat = new THREE.MeshStandardMaterial({
+    color: '#9e5d40',
+    bumpMap: textures.rockBump,
+    bumpScale: 0.9,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const segGeo = new THREE.DodecahedronGeometry(1, 1);
+  disposables.push(archMat, segGeo);
+
+  const span = 56;
+  const height = 28;
+  const count = 20;
+  for (let i = 0; i <= count; i++) {
+    const t = i / count; // 0..1 across arch
+    const angle = Math.PI * (1 - t);
+    const ax = Math.cos(angle) * (span * 0.5);
+    const ay = Math.sin(angle) * height;
+    const thickness = 4.6 + Math.pow(Math.abs(t - 0.5) * 2, 1.4) * 5.2;
+
+    const rock = new THREE.Mesh(segGeo, archMat);
+    rock.position.set(ax, ay, Math.sin(i * 1.9) * 1.2);
+    rock.scale.set(thickness * 1.25, thickness * 0.78, thickness * 1.15);
+    rock.rotation.set(i * 0.4, i * 0.7, angle - Math.PI / 2);
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    group.add(rock);
+  }
+
+  // Heavy stepped base buttresses grounding both ends
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 3; k++) {
+      const base = new THREE.Mesh(segGeo, archMat);
+      base.position.set(side * (span * 0.5 + k * 5.5), k * -1.2 + 2.5, (k % 2 - 0.5) * 4);
+      base.scale.set(11 - k * 1.2, 8.5, 10 - k);
+      base.rotation.set(0.2, k * 1.1, 0.1 * side);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+    }
+  }
+
+  return group;
+}
+
+function createHoloGate(
+  x: number,
+  z: number,
+  yaw: number,
+  map: DesertMap,
+  textures: DesertTextures,
+  span: number,
+  disposables: Array<{ dispose(): void }>
+): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(x, map.getHeight(x, z), z);
+  group.rotation.y = yaw;
+
+  const trussMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.75 });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: '#7dd3fc',
+    emissive: '#38bdf8',
+    emissiveIntensity: 2.2,
+    roughness: 0.2,
+  });
+  const bannerMat = new THREE.MeshBasicMaterial({
+    map: textures.gateChevron,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+  });
+
+  const postGeo = new THREE.BoxGeometry(0.65, 8.4, 0.65);
+  const stripGeo = new THREE.BoxGeometry(0.18, 7.6, 0.75);
+  const bannerGeo = new THREE.PlaneGeometry(span, 1.8);
+  const topBarGeo = new THREE.BoxGeometry(span + 1.2, 0.55, 0.85);
+  disposables.push(trussMat, glowMat, bannerMat, postGeo, stripGeo, bannerGeo, topBarGeo);
+
+  for (const side of [-span / 2, span / 2]) {
+    const post = new THREE.Mesh(postGeo, trussMat);
+    post.position.set(side, 4.2, 0);
+    post.castShadow = true;
+    group.add(post);
+
+    const glow = new THREE.Mesh(stripGeo, glowMat);
+    glow.position.set(side, 4.0, 0);
+    group.add(glow);
+  }
+
+  const topBar = new THREE.Mesh(topBarGeo, trussMat);
+  topBar.position.set(0, 8.2, 0);
+  topBar.castShadow = true;
+  group.add(topBar);
+
+  const banner = new THREE.Mesh(bannerGeo, bannerMat);
+  banner.position.set(0, 7.2, 0);
+  group.add(banner);
+
+  return group;
+}
+
+function createPlatformMesh(plat: PlatformDef, map: DesertMap, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
   group.position.set(plat.position.x, plat.position.y, plat.position.z);
   group.rotation.y = plat.yaw;
 
   const deckGeo = new THREE.BoxGeometry(plat.width, plat.thickness, plat.length);
-  const deckColor =
-    plat.material === 'steel' ? '#475569' : plat.material === 'wood' ? '#8c5a32' : '#9c563a';
+  const deckColor = plat.material === 'steel' ? '#475569' : plat.material === 'wood' ? '#7c4f2b' : '#9c563a';
   const deckMat = new THREE.MeshStandardMaterial({
     color: deckColor,
-    roughness: plat.material === 'steel' ? 0.55 : 0.9,
-    metalness: plat.material === 'steel' ? 0.45 : 0.05,
-    flatShading: true,
+    roughness: plat.material === 'steel' ? 0.52 : 0.88,
+    metalness: plat.material === 'steel' ? 0.5 : 0.05,
   });
   const deck = new THREE.Mesh(deckGeo, deckMat);
   deck.castShadow = true;
@@ -215,12 +369,8 @@ function createPlatformMesh(
   group.add(deck);
   disposables.push(deckGeo, deckMat);
 
-  // Side accent trim rails
   const railGeo = new THREE.BoxGeometry(0.32, 0.42, plat.length);
-  const railMat = new THREE.MeshStandardMaterial({
-    color: plat.material === 'steel' ? '#f59e0b' : '#b47842',
-    roughness: 0.72,
-  });
+  const railMat = new THREE.MeshStandardMaterial({ color: plat.material === 'steel' ? '#f59e0b' : '#a86e3b', roughness: 0.72 });
   for (const side of [-1, 1]) {
     const rail = new THREE.Mesh(railGeo, railMat);
     rail.position.set(side * (plat.width / 2 - 0.16), plat.thickness / 2 + 0.16, 0);
@@ -229,14 +379,10 @@ function createPlatformMesh(
   }
   disposables.push(railGeo, railMat);
 
-  // Support pillars down into terrain/lagoon bed
   const groundY = map.getHeight(plat.position.x, plat.position.z) - 2.0;
   const pillarH = Math.max(2.0, plat.position.y - groundY);
   const pillarGeo = new THREE.BoxGeometry(0.7, pillarH, 0.7);
-  const pillarMat = new THREE.MeshStandardMaterial({
-    color: plat.material === 'steel' ? '#334155' : '#5e3c22',
-    roughness: 0.85,
-  });
+  const pillarMat = new THREE.MeshStandardMaterial({ color: plat.material === 'steel' ? '#334155' : '#5e3c22', roughness: 0.85 });
   const zSteps = Math.max(2, Math.round(plat.length / 18));
   for (let i = 0; i <= zSteps; i++) {
     const pz = -plat.length / 2 + 2 + (i / zSteps) * (plat.length - 4);
@@ -248,11 +394,10 @@ function createPlatformMesh(
     }
   }
   disposables.push(pillarGeo, pillarMat);
-
   return group;
 }
 
-function createRampMesh(ramp: RampDef, disposables: Array<{ dispose(): void }>): THREE.Group {
+function createRampMesh(ramp: RampDef, textures: DesertTextures, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
   group.position.set(ramp.position.x, ramp.position.y, ramp.position.z);
   group.rotation.y = ramp.yaw;
@@ -260,7 +405,6 @@ function createRampMesh(ramp: RampDef, disposables: Array<{ dispose(): void }>):
   const { width, length, height } = ramp;
   const hw = width / 2;
   const hl = length / 2;
-
   const shape = new THREE.Shape();
   shape.moveTo(-hl, 0);
   shape.lineTo(hl, 0);
@@ -271,12 +415,13 @@ function createRampMesh(ramp: RampDef, disposables: Array<{ dispose(): void }>):
   wedgeGeo.translate(0, 0, -hw);
   wedgeGeo.rotateY(-Math.PI / 2);
 
-  const color = ramp.material === 'steel' ? '#4b5563' : ramp.material === 'wood' ? '#9e6234' : '#9c563a';
+  const color = ramp.material === 'steel' ? '#475569' : ramp.material === 'wood' ? '#8c552b' : '#945338';
   const mainMat = new THREE.MeshStandardMaterial({
     color,
-    roughness: ramp.material === 'steel' ? 0.52 : 0.88,
-    metalness: ramp.material === 'steel' ? 0.42 : 0.04,
-    flatShading: true,
+    bumpMap: ramp.material === 'rock' ? textures.rockBump : undefined,
+    bumpScale: 0.35,
+    roughness: ramp.material === 'steel' ? 0.5 : 0.88,
+    metalness: ramp.material === 'steel' ? 0.48 : 0.04,
   });
   const wedge = new THREE.Mesh(wedgeGeo, mainMat);
   wedge.castShadow = true;
@@ -287,24 +432,15 @@ function createRampMesh(ramp: RampDef, disposables: Array<{ dispose(): void }>):
   const slopeLen = Math.hypot(length, height);
   const slopeAngle = Math.atan2(height, length);
   const stripeGeo = new THREE.BoxGeometry(width - 0.5, 0.08, 1.4);
-  const stripeMat = new THREE.MeshStandardMaterial({
-    color: ramp.material === 'steel' ? '#f97316' : '#ffb703',
-    emissive: '#7a4200',
-    emissiveIntensity: 0.28,
-    roughness: 0.6,
-  });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', emissive: '#78350f', emissiveIntensity: 0.3, roughness: 0.55 });
   const lipStripe = new THREE.Mesh(stripeGeo, stripeMat);
-  const edgeDist = slopeLen * 0.42;
-  lipStripe.position.set(0, height * 0.92 + 0.04, hl - Math.cos(slopeAngle) * (slopeLen * 0.5 - edgeDist));
+  lipStripe.position.set(0, height * 0.92 + 0.04, hl - Math.cos(slopeAngle) * (slopeLen * 0.08));
   lipStripe.rotation.x = -slopeAngle;
   group.add(lipStripe);
   disposables.push(stripeGeo, stripeMat);
 
   const railGeo = new THREE.BoxGeometry(0.28, 0.36, slopeLen);
-  const railMat = new THREE.MeshStandardMaterial({
-    color: ramp.material === 'steel' ? '#fbbf24' : ramp.material === 'wood' ? '#d97706' : '#c06c44',
-    roughness: 0.78,
-  });
+  const railMat = new THREE.MeshStandardMaterial({ color: ramp.material === 'steel' ? '#fbbf24' : '#c27034', roughness: 0.78 });
   for (const side of [-1, 1]) {
     const rail = new THREE.Mesh(railGeo, railMat);
     rail.position.set(side * (hw - 0.14), height * 0.5 + 0.12, 0);
@@ -313,24 +449,18 @@ function createRampMesh(ramp: RampDef, disposables: Array<{ dispose(): void }>):
     group.add(rail);
   }
   disposables.push(railGeo, railMat);
-
   return group;
 }
 
-function createVillageBuildings(
-  buildings: BuildingDef[],
-  disposables: Array<{ dispose(): void }>
-): THREE.Group {
+function createVillageBuildings(buildings: BuildingDef[], textures: DesertTextures, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
-  const adobeLight = new THREE.MeshStandardMaterial({ color: '#d5a87a', roughness: 0.94, flatShading: true });
-  const adobeWarm = new THREE.MeshStandardMaterial({ color: '#bf8c5f', roughness: 0.95, flatShading: true });
+  const adobeLight = new THREE.MeshStandardMaterial({ color: '#cf9f70', bumpMap: textures.rockBump, bumpScale: 0.28, roughness: 0.94 });
+  const adobeWarm = new THREE.MeshStandardMaterial({ color: '#b88458', bumpMap: textures.rockBump, bumpScale: 0.3, roughness: 0.95 });
   const trimWood = new THREE.MeshStandardMaterial({ color: '#6b4226', roughness: 0.9 });
-  const awningMat = new THREE.MeshStandardMaterial({ color: '#b94a3e', roughness: 0.85, side: THREE.DoubleSide });
+  const awningMat = new THREE.MeshStandardMaterial({ color: '#a84136', roughness: 0.85, side: THREE.DoubleSide });
   const doorMat = new THREE.MeshStandardMaterial({ color: '#3b2416', roughness: 0.95 });
-  disposables.push(adobeLight, adobeWarm, trimWood, awningMat, doorMat);
-
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-  disposables.push(boxGeo);
+  disposables.push(adobeLight, adobeWarm, trimWood, awningMat, doorMat, boxGeo);
 
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
@@ -346,30 +476,25 @@ function createVillageBuildings(
     bGroup.add(main);
 
     if (b.kind === 'tower') {
-      // Crenelated watchtower cap
       const cap = new THREE.Mesh(boxGeo, adobeWarm);
       cap.scale.set(b.width + 1.4, 1.4, b.depth + 1.4);
       cap.position.y = b.height - 0.2;
       cap.castShadow = true;
       bGroup.add(cap);
-
       const topRoom = new THREE.Mesh(boxGeo, adobeLight);
       topRoom.scale.set(b.width * 0.72, 2.2, b.depth * 0.72);
       topRoom.position.y = b.height + 1.4;
       topRoom.castShadow = true;
       bGroup.add(topRoom);
     } else if (b.kind === 'house') {
-      // Roof parapet & dark doorway + market cloth awning
       const roof = new THREE.Mesh(boxGeo, trimWood);
       roof.scale.set(b.width + 0.5, 0.45, b.depth + 0.5);
       roof.position.y = b.height - 0.55;
       bGroup.add(roof);
-
       const door = new THREE.Mesh(boxGeo, doorMat);
       door.scale.set(2.4, 3.0, 0.25);
       door.position.set(0, 1.2, b.depth * 0.5 + 0.05);
       bGroup.add(door);
-
       if (i % 3 === 0) {
         const awning = new THREE.Mesh(boxGeo, awningMat);
         awning.scale.set(b.width * 0.75, 0.14, 3.4);
@@ -379,24 +504,22 @@ function createVillageBuildings(
         bGroup.add(awning);
       }
     }
-
     group.add(bGroup);
   }
-
   return group;
 }
 
-function createRocksGroup(rocks: RockDef[], disposables: Array<{ dispose(): void }>): THREE.Group {
+function createRocksGroup(rocks: RockDef[], textures: DesertTextures, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
   const mats = [
-    new THREE.MeshStandardMaterial({ color: '#9e5035', roughness: 0.92, flatShading: true }),
-    new THREE.MeshStandardMaterial({ color: '#7e3f2d', roughness: 0.95, flatShading: true }),
-    new THREE.MeshStandardMaterial({ color: '#b86843', roughness: 0.9, flatShading: true }),
+    new THREE.MeshStandardMaterial({ color: '#9c5238', bumpMap: textures.rockBump, bumpScale: 0.55, roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ color: '#7a3f2d', bumpMap: textures.rockBump, bumpScale: 0.65, roughness: 0.95 }),
+    new THREE.MeshStandardMaterial({ color: '#b36643', bumpMap: textures.rockBump, bumpScale: 0.5, roughness: 0.9 }),
   ];
   const rockGeos = [
-    new THREE.DodecahedronGeometry(1, 0),
+    new THREE.DodecahedronGeometry(1, 1),
     new THREE.OctahedronGeometry(1, 1),
-    new THREE.CylinderGeometry(0.58, 1.0, 1.4, 7),
+    new THREE.CylinderGeometry(0.62, 1.0, 1.4, 9),
   ];
   disposables.push(...mats, ...rockGeos);
 
@@ -414,13 +537,13 @@ function createRocksGroup(rocks: RockDef[], disposables: Array<{ dispose(): void
 
 function createPalmsGroup(palms: PalmDef[], disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#7c5233', roughness: 0.95, flatShading: true });
-  const frondMat = new THREE.MeshStandardMaterial({ color: '#3d8b40', roughness: 0.78, flatShading: true, side: THREE.DoubleSide });
-  const segGeo = new THREE.CylinderGeometry(0.24, 0.32, 1.45, 6);
-  const frondGeo = new THREE.ConeGeometry(0.65, 3.3, 4);
-  frondGeo.scale(1, 1, 0.16);
-  frondGeo.rotateX(Math.PI * 0.42);
-  frondGeo.translate(0, 0, 1.45);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#754e32', roughness: 0.94 });
+  const frondMat = new THREE.MeshStandardMaterial({ color: '#397d3a', roughness: 0.72, side: THREE.DoubleSide });
+  const segGeo = new THREE.CylinderGeometry(0.24, 0.34, 1.5, 8);
+  const frondGeo = new THREE.ConeGeometry(0.72, 3.6, 5);
+  frondGeo.scale(1, 1, 0.14);
+  frondGeo.rotateX(Math.PI * 0.44);
+  frondGeo.translate(0, 0, 1.6);
   disposables.push(trunkMat, frondMat, segGeo, frondGeo);
 
   for (const p of palms) {
@@ -434,7 +557,7 @@ function createPalmsGroup(palms: PalmDef[], disposables: Array<{ dispose(): void
     let cz = 0;
     for (let s = 0; s < 5; s++) {
       const seg = new THREE.Mesh(segGeo, trunkMat);
-      const shrink = 1 - s * 0.11;
+      const shrink = 1 - s * 0.1;
       seg.scale.set(shrink, 1, shrink);
       seg.position.set(cx, cy + 0.65, cz);
       seg.rotation.z = p.leanX * (s + 1) * 0.6;
@@ -448,10 +571,10 @@ function createPalmsGroup(palms: PalmDef[], disposables: Array<{ dispose(): void
 
     const crown = new THREE.Group();
     crown.position.set(cx, cy, cz);
-    for (let f = 0; f < 7; f++) {
+    for (let f = 0; f < 9; f++) {
       const frond = new THREE.Mesh(frondGeo, frondMat);
-      frond.rotation.y = (f / 7) * Math.PI * 2;
-      frond.rotation.x = 0.28 + (f % 2) * 0.16;
+      frond.rotation.y = (f / 9) * Math.PI * 2;
+      frond.rotation.x = 0.24 + (f % 3) * 0.14;
       frond.castShadow = true;
       crown.add(frond);
     }
@@ -461,17 +584,22 @@ function createPalmsGroup(palms: PalmDef[], disposables: Array<{ dispose(): void
   return group;
 }
 
-function createDistantMesas(seed: number, disposables: Array<{ dispose(): void }>): THREE.Group {
+function createDistantMesas(seed: number, textures: DesertTextures, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: '#9c563f', roughness: 0.96, flatShading: true });
-  const geo = new THREE.CylinderGeometry(24, 58, 1, 7);
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#9c563f',
+    bumpMap: textures.rockBump,
+    bumpScale: 0.7,
+    roughness: 0.96,
+  });
+  const geo = new THREE.CylinderGeometry(24, 62, 1, 10);
   disposables.push(mat, geo);
 
   const count = 28;
   for (let i = 0; i < count; i++) {
     const a = (i / count) * Math.PI * 2 + ((seed + i * 37) % 10) * 0.03;
     const dist = WORLD_HALF + 205 + ((i * 73) % 150);
-    const h = 85 + ((i * 29) % 95);
+    const h = 88 + ((i * 29) % 98);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.position.set(Math.cos(a) * dist, h * 0.42, Math.sin(a) * dist);
     mesh.scale.set(1.8 + (i % 3) * 0.85, h, 1.4 + ((i + 1) % 3) * 0.7);
@@ -481,70 +609,22 @@ function createDistantMesas(seed: number, disposables: Array<{ dispose(): void }
   return group;
 }
 
-function createArch(
-  x: number,
-  z: number,
-  yaw: number,
-  map: DesertMap,
-  color: string,
-  span: number,
-  disposables: Array<{ dispose(): void }>
-): THREE.Group {
+function createChevronSign(x: number, z: number, yaw: number, color: string, map: DesertMap, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
   group.position.set(x, map.getHeight(x, z), z);
   group.rotation.y = yaw;
-
-  const postGeo = new THREE.BoxGeometry(0.55, 8.2, 0.55);
-  const postMat = new THREE.MeshStandardMaterial({ color: '#3b2c26', roughness: 0.8 });
-  const bannerGeo = new THREE.BoxGeometry(span, 1.45, 0.36);
-  const bannerMat = new THREE.MeshStandardMaterial({ color, roughness: 0.52 });
-  const stripeGeo = new THREE.BoxGeometry(span + 0.04, 0.28, 0.4);
-  const stripeMat = new THREE.MeshStandardMaterial({ color: '#fff3d6', roughness: 0.5 });
-  disposables.push(postGeo, postMat, bannerGeo, bannerMat, stripeGeo, stripeMat);
-
-  for (const side of [-span / 2, span / 2]) {
-    const post = new THREE.Mesh(postGeo, postMat);
-    post.position.set(side, 4.1, 0);
-    post.castShadow = true;
-    group.add(post);
-  }
-  const banner = new THREE.Mesh(bannerGeo, bannerMat);
-  banner.position.set(0, 7.6, 0);
-  banner.castShadow = true;
-  group.add(banner);
-  const stripe = new THREE.Mesh(stripeGeo, stripeMat);
-  stripe.position.set(0, 7.6, 0);
-  group.add(stripe);
-  return group;
-}
-
-function createChevronSign(
-  x: number,
-  z: number,
-  yaw: number,
-  color: string,
-  map: DesertMap,
-  disposables: Array<{ dispose(): void }>
-): THREE.Group {
-  const group = new THREE.Group();
-  group.position.set(x, map.getHeight(x, z), z);
-  group.rotation.y = yaw;
-
-  const poleGeo = new THREE.CylinderGeometry(0.16, 0.2, 4.2, 6);
+  const poleGeo = new THREE.CylinderGeometry(0.16, 0.2, 4.2, 8);
   const poleMat = new THREE.MeshStandardMaterial({ color: '#3f322c', roughness: 0.85 });
   const boardGeo = new THREE.ConeGeometry(1.1, 2.2, 3);
   boardGeo.rotateZ(-Math.PI / 2);
-  const boardMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.15, roughness: 0.5 });
+  const boardMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.25, roughness: 0.45 });
   disposables.push(poleGeo, poleMat, boardGeo, boardMat);
-
   const pole = new THREE.Mesh(poleGeo, poleMat);
   pole.position.y = 2.1;
   group.add(pole);
-
   const board = new THREE.Mesh(boardGeo, boardMat);
   board.position.set(0, 4.3, 0);
   board.scale.set(1, 0.8, 0.25);
   group.add(board);
-
   return group;
 }

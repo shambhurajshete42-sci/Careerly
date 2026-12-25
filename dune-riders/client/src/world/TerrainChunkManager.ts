@@ -8,13 +8,15 @@ import {
   CHUNK_SIZE,
   GRID_VERTS,
   WORLD_HALF,
+  WORLD_SIZE,
   type DesertMap,
 } from '@shared/terrain';
+import type { DesertTextures } from './ProceduralTextures';
 
 const LOD0_DIST = 340;
 const LOD1_DIST = 680;
 const LOD_HYSTERESIS = 35;
-const SKIRT_DEPTH = 10;
+const SKIRT_DEPTH = 12;
 
 interface TerrainChunk {
   cx: number;
@@ -23,7 +25,7 @@ interface TerrainChunk {
   centerZ: number;
   currentLod: 0 | 1 | 2;
   mesh: THREE.Mesh;
-  geometries: Array<THREE.BufferGeometry | null>; // [LOD0, LOD1, LOD2]
+  geometries: Array<THREE.BufferGeometry | null>;
 }
 
 const LOD_SEGMENTS: [number, number, number] = [
@@ -39,35 +41,32 @@ export class TerrainChunkManager {
   private chunks: TerrainChunk[] = [];
   private updateTimer = 0;
 
-  // Shared color palette (reused across all chunk builds)
-  private sandLight = new THREE.Color('#ebb16d');
-  private sandWarm = new THREE.Color('#d98d4c');
-  private sandShadow = new THREE.Color('#bd6d39');
-  private packedColor = new THREE.Color('#c88854');
-  private villageDust = new THREE.Color('#c59261');
-  private stuntClay = new THREE.Color('#b87d52');
-  private rockLight = new THREE.Color('#a4583c');
-  private rockDark = new THREE.Color('#703929');
-  private grassColor = new THREE.Color('#5f8743');
-  private beachColor = new THREE.Color('#cfa369');
-  private skirtColor = new THREE.Color('#8c5335');
+  // Natural photoreal-inspired desert palette matching golden-hour sunset
+  private sandLight = new THREE.Color('#e4a868');
+  private sandWarm = new THREE.Color('#cc8449');
+  private sandShadow = new THREE.Color('#a86334');
+  private packedColor = new THREE.Color('#be7f4c');
+  private trailColor = new THREE.Color('#9f6438');
+  private villageDust = new THREE.Color('#bd8856');
+  private stuntClay = new THREE.Color('#ae7247');
+  private rockLight = new THREE.Color('#9c5a3e');
+  private rockDark = new THREE.Color('#663626');
+  private grassColor = new THREE.Color('#5a7e3a');
+  private beachColor = new THREE.Color('#c89c63');
+  private skirtColor = new THREE.Color('#7a452a');
 
-  // Reusable temporaries
   private triColor = new THREE.Color();
-  private vA = new THREE.Vector3();
-  private vB = new THREE.Vector3();
-  private vC = new THREE.Vector3();
-  private e1 = new THREE.Vector3();
-  private e2 = new THREE.Vector3();
-  private n = new THREE.Vector3();
 
-  constructor(map: DesertMap, initialFocus: THREE.Vector3) {
+  constructor(map: DesertMap, initialFocus: THREE.Vector3, textures: DesertTextures) {
     this.map = map;
     this.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.02,
-      flatShading: true,
+      map: textures.sandGrain,
+      bumpMap: textures.sandBump,
+      bumpScale: 0.42,
+      roughness: 0.9,
+      metalness: 0.03,
+      flatShading: false,
     });
 
     for (let cz = 0; cz < CHUNK_COUNT_PER_AXIS; cz++) {
@@ -100,16 +99,9 @@ export class TerrainChunkManager {
     let lod2 = 0;
     let triangles = 0;
     for (const c of this.chunks) {
-      if (c.currentLod === 0) {
-        lod0++;
-        triangles += CHUNK_SEGMENTS_HI * CHUNK_SEGMENTS_HI * 2;
-      } else if (c.currentLod === 1) {
-        lod1++;
-        triangles += CHUNK_SEGMENTS_MID * CHUNK_SEGMENTS_MID * 2;
-      } else {
-        lod2++;
-        triangles += CHUNK_SEGMENTS_LOW * CHUNK_SEGMENTS_LOW * 2;
-      }
+      if (c.currentLod === 0) { lod0++; triangles += CHUNK_SEGMENTS_HI * CHUNK_SEGMENTS_HI * 2; }
+      else if (c.currentLod === 1) { lod1++; triangles += CHUNK_SEGMENTS_MID * CHUNK_SEGMENTS_MID * 2; }
+      else { lod2++; triangles += CHUNK_SEGMENTS_LOW * CHUNK_SEGMENTS_LOW * 2; }
     }
     return { totalChunks: this.chunks.length, lod0, lod1, lod2, triangles };
   }
@@ -122,7 +114,6 @@ export class TerrainChunkManager {
     for (const chunk of this.chunks) {
       const dist = Math.hypot(chunk.centerX - focusPos.x, chunk.centerZ - focusPos.z);
       let desired: 0 | 1 | 2 = chunk.currentLod;
-
       if (chunk.currentLod === 0) {
         if (dist > LOD0_DIST + LOD_HYSTERESIS) desired = dist > LOD1_DIST ? 2 : 1;
       } else if (chunk.currentLod === 1) {
@@ -145,168 +136,165 @@ export class TerrainChunkManager {
     }
   }
 
+  private sampleVertexColor(x: number, y: number, z: number, ny: number): THREE.Color {
+    const zone = this.map.getZone(x, z);
+    const surface = this.map.getSurface(x, z);
+
+    if (surface === 'oasis') {
+      if (y < this.map.oasis.waterLevel + 0.75) {
+        return this.triColor.copy(this.beachColor);
+      }
+      const d = Math.hypot(x - this.map.oasis.centerX, z - this.map.oasis.centerZ);
+      const gBlend = Math.min(1, Math.max(0, 1 - (d - this.map.oasis.waterRadius) / 48));
+      return this.triColor.copy(this.sandLight).lerp(this.grassColor, 0.3 + gBlend * 0.62);
+    }
+    if (surface === 'rock' || ny < 0.85) {
+      const rockMix = Math.min(1, Math.max(0, (0.9 - ny) * 2.4));
+      const stripe = Math.sin(y * 0.58) * 0.5 + 0.5;
+      return this.triColor.copy(this.rockLight).lerp(this.rockDark, rockMix * 0.62 + stripe * 0.25);
+    }
+    // Natural worn driving track straight from spawn toward the arch & stunt park
+    if (z > -20 && z < 320 && Math.abs(x) < 16) {
+      const trackT = 1 - Math.abs(x) / 16;
+      const rut = Math.exp(-Math.pow((Math.abs(x) - 3.6) / 1.4, 2));
+      return this.triColor.copy(this.sandWarm).lerp(this.trailColor, trackT * 0.45 + rut * 0.32);
+    }
+    if (zone === 'stunt_park') {
+      return this.triColor.copy(this.stuntClay).lerp(this.sandWarm, 0.25);
+    }
+    if (zone === 'village') {
+      return this.triColor.copy(this.villageDust).lerp(this.packedColor, 0.3);
+    }
+    if (surface === 'packed') {
+      return this.triColor.copy(this.packedColor).lerp(this.sandWarm, 0.25);
+    }
+    const hBlend = Math.min(1, Math.max(0, (y + 2) / 18));
+    const ripple = Math.sin(x * 0.045 + z * 0.032) * 0.5 + 0.5;
+    return this.triColor
+      .copy(this.sandShadow)
+      .lerp(this.sandWarm, 0.45 + hBlend * 0.35)
+      .lerp(this.sandLight, ripple * 0.28 + hBlend * 0.3);
+  }
+
   private buildChunkGeometry(cx: number, cz: number, lod: 0 | 1 | 2): THREE.BufferGeometry {
     const segs = LOD_SEGMENTS[lod];
-    const step = CHUNK_SEGMENTS_HI / segs; // 1 for LOD0, 2 for LOD1, 4 for LOD2
+    const step = CHUNK_SEGMENTS_HI / segs;
     const ixBase = cx * CHUNK_SEGMENTS_HI;
     const izBase = cz * CHUNK_SEGMENTS_HI;
 
-    const surfaceQuads = segs * segs;
-    const skirtQuads = segs * 4;
-    const totalTris = (surfaceQuads + skirtQuads) * 2;
-    const positions = new Float32Array(totalTris * 9);
-    const colors = new Float32Array(totalTris * 9);
+    const vertsPerSide = segs + 1;
+    const mainVertCount = vertsPerSide * vertsPerSide;
+    const skirtVertCount = (segs + 1) * 8; // 4 edges * 2 rows (top + bottom)
+    const totalVerts = mainVertCount + skirtVertCount;
 
-    let ptr = 0;
-
-    const writeTri = (
-      ax: number, ay: number, az: number,
-      bx: number, by: number, bz: number,
-      cxp: number, cyp: number, czp: number,
-      isSkirt = false
-    ) => {
-      positions[ptr] = ax; positions[ptr + 1] = ay; positions[ptr + 2] = az;
-      positions[ptr + 3] = bx; positions[ptr + 4] = by; positions[ptr + 5] = bz;
-      positions[ptr + 6] = cxp; positions[ptr + 7] = cyp; positions[ptr + 8] = czp;
-
-      if (isSkirt) {
-        const r = this.skirtColor.r;
-        const g = this.skirtColor.g;
-        const b = this.skirtColor.b;
-        colors[ptr] = r; colors[ptr + 1] = g; colors[ptr + 2] = b;
-        colors[ptr + 3] = r; colors[ptr + 4] = g; colors[ptr + 5] = b;
-        colors[ptr + 6] = r; colors[ptr + 7] = g; colors[ptr + 8] = b;
-        ptr += 9;
-        return;
-      }
-
-      this.vA.set(ax, ay, az);
-      this.vB.set(bx, by, bz);
-      this.vC.set(cxp, cyp, czp);
-      this.e1.subVectors(this.vB, this.vA);
-      this.e2.subVectors(this.vC, this.vA);
-      this.n.crossVectors(this.e1, this.e2).normalize();
-
-      const midX = (ax + bx + cxp) / 3;
-      const midY = (ay + by + cyp) / 3;
-      const midZ = (az + bz + czp) / 3;
-
-      const zone = this.map.getZone(midX, midZ);
-      const surface = this.map.getSurface(midX, midZ);
-
-      if (surface === 'oasis') {
-        if (midY < this.map.oasis.waterLevel + 0.65) {
-          this.triColor.copy(this.beachColor);
-        } else {
-          const d = Math.hypot(midX - this.map.oasis.centerX, midZ - this.map.oasis.centerZ);
-          const gBlend = Math.min(1, Math.max(0, 1 - (d - this.map.oasis.waterRadius) / 48));
-          this.triColor.copy(this.sandLight).lerp(this.grassColor, 0.35 + gBlend * 0.58);
-        }
-      } else if (surface === 'rock' || this.n.y < 0.85) {
-        const rockMix = Math.min(1, Math.max(0, (0.9 - this.n.y) * 2.5));
-        const stripe = Math.sin(midY * 0.65) * 0.5 + 0.5;
-        this.triColor.copy(this.rockLight).lerp(this.rockDark, rockMix * 0.6 + stripe * 0.25);
-      } else if (zone === 'stunt_park') {
-        this.triColor.copy(this.stuntClay).lerp(this.sandWarm, 0.25);
-      } else if (zone === 'village') {
-        this.triColor.copy(this.villageDust).lerp(this.packedColor, 0.3);
-      } else if (surface === 'packed') {
-        this.triColor.copy(this.packedColor).lerp(this.sandWarm, 0.25);
-      } else {
-        const hBlend = Math.min(1, Math.max(0, (midY + 2) / 18));
-        const ripple = Math.sin(midX * 0.055 + midZ * 0.04) * 0.5 + 0.5;
-        this.triColor
-          .copy(this.sandShadow)
-          .lerp(this.sandWarm, 0.45 + hBlend * 0.35)
-          .lerp(this.sandLight, ripple * 0.3 + hBlend * 0.28);
-      }
-
-      const jitter = 0.96 + (((Math.sin(midX * 12.9898 + midZ * 78.233) * 43758.5453) % 1 + 1) % 1) * 0.08;
-      const r = Math.min(1, this.triColor.r * jitter);
-      const g = Math.min(1, this.triColor.g * jitter);
-      const b = Math.min(1, this.triColor.b * jitter);
-
-      colors[ptr] = r; colors[ptr + 1] = g; colors[ptr + 2] = b;
-      colors[ptr + 3] = r; colors[ptr + 4] = g; colors[ptr + 5] = b;
-      colors[ptr + 6] = r; colors[ptr + 7] = g; colors[ptr + 8] = b;
-      ptr += 9;
-    };
+    const positions = new Float32Array(totalVerts * 3);
+    const normals = new Float32Array(totalVerts * 3);
+    const uvs = new Float32Array(totalVerts * 2);
+    const colors = new Float32Array(totalVerts * 3);
+    const indices: number[] = [];
 
     const getH = (ix: number, iz: number) => this.map.heights[ix + iz * GRID_VERTS];
     const worldX = (ix: number) => -WORLD_HALF + ix * CELL_SIZE;
     const worldZ = (iz: number) => -WORLD_HALF + iz * CELL_SIZE;
 
-    // Main surface quads
-    for (let sz = 0; sz < segs; sz++) {
-      const iz0 = izBase + sz * step;
-      const iz1 = iz0 + step;
-      const z0 = worldZ(iz0);
-      const z1 = worldZ(iz1);
-      for (let sx = 0; sx < segs; sx++) {
-        const ix0 = ixBase + sx * step;
-        const ix1 = ix0 + step;
-        const x0 = worldX(ix0);
-        const x1 = worldX(ix1);
-        const h00 = getH(ix0, iz0);
-        const h10 = getH(ix1, iz0);
-        const h01 = getH(ix0, iz1);
-        const h11 = getH(ix1, iz1);
-        writeTri(x0, h00, z0, x0, h01, z1, x1, h10, z0);
-        writeTri(x1, h10, z0, x0, h01, z1, x1, h11, z1);
+    // Indexed smooth main grid (uses continuous analytical normal across chunk borders = zero seams!)
+    let vIdx = 0;
+    for (let sz = 0; sz <= segs; sz++) {
+      const iz = izBase + sz * step;
+      const z = worldZ(iz);
+      for (let sx = 0; sx <= segs; sx++) {
+        const ix = ixBase + sx * step;
+        const x = worldX(ix);
+        const y = getH(ix, iz);
+        const n = this.map.getNormal(x, z);
+        const col = this.sampleVertexColor(x, y, z, n.y);
+
+        positions[vIdx * 3] = x;
+        positions[vIdx * 3 + 1] = y;
+        positions[vIdx * 3 + 2] = z;
+
+        normals[vIdx * 3] = n.x;
+        normals[vIdx * 3 + 1] = n.y;
+        normals[vIdx * 3 + 2] = n.z;
+
+        // World-space UVs so sand ripple bump maps stay uniform across all LODs!
+        uvs[vIdx * 2] = (x + WORLD_HALF) / WORLD_SIZE;
+        uvs[vIdx * 2 + 1] = (z + WORLD_HALF) / WORLD_SIZE;
+
+        colors[vIdx * 3] = col.r;
+        colors[vIdx * 3 + 1] = col.g;
+        colors[vIdx * 3 + 2] = col.b;
+        vIdx++;
       }
     }
 
-    // Downward edge skirts prevent hairline cracks between neighboring LOD levels
-    for (let s = 0; s < segs; s++) {
-      const ix0 = ixBase + s * step;
-      const ix1 = ix0 + step;
-      const iz0 = izBase + s * step;
-      const iz1 = iz0 + step;
-
-      // North edge (iz = izBase)
-      const zN = worldZ(izBase);
-      const hn0 = getH(ix0, izBase);
-      const hn1 = getH(ix1, izBase);
-      writeTri(worldX(ix0), hn0, zN, worldX(ix1), hn1, zN, worldX(ix0), hn0 - SKIRT_DEPTH, zN, true);
-      writeTri(worldX(ix1), hn1, zN, worldX(ix1), hn1 - SKIRT_DEPTH, zN, worldX(ix0), hn0 - SKIRT_DEPTH, zN, true);
-
-      // South edge (iz = izBase + CHUNK_SEGMENTS_HI)
-      const izS = izBase + CHUNK_SEGMENTS_HI;
-      const zS = worldZ(izS);
-      const hs0 = getH(ix0, izS);
-      const hs1 = getH(ix1, izS);
-      writeTri(worldX(ix1), hs1, zS, worldX(ix0), hs0, zS, worldX(ix1), hs1 - SKIRT_DEPTH, zS, true);
-      writeTri(worldX(ix0), hs0, zS, worldX(ix0), hs0 - SKIRT_DEPTH, zS, worldX(ix1), hs1 - SKIRT_DEPTH, zS, true);
-
-      // West edge (ix = ixBase)
-      const xW = worldX(ixBase);
-      const hw0 = getH(ixBase, iz0);
-      const hw1 = getH(ixBase, iz1);
-      writeTri(xW, hw1, worldZ(iz1), xW, hw0, worldZ(iz0), xW, hw1 - SKIRT_DEPTH, worldZ(iz1), true);
-      writeTri(xW, hw0, worldZ(iz0), xW, hw0 - SKIRT_DEPTH, worldZ(iz0), xW, hw1 - SKIRT_DEPTH, worldZ(iz1), true);
-
-      // East edge (ix = ixBase + CHUNK_SEGMENTS_HI)
-      const ixE = ixBase + CHUNK_SEGMENTS_HI;
-      const xE = worldX(ixE);
-      const he0 = getH(ixE, iz0);
-      const he1 = getH(ixE, iz1);
-      writeTri(xE, he0, worldZ(iz0), xE, he1, worldZ(iz1), xE, he0 - SKIRT_DEPTH, worldZ(iz0), true);
-      writeTri(xE, he1, worldZ(iz1), xE, he1 - SKIRT_DEPTH, worldZ(iz1), xE, he0 - SKIRT_DEPTH, worldZ(iz0), true);
+    for (let sz = 0; sz < segs; sz++) {
+      for (let sx = 0; sx < segs; sx++) {
+        const a = sz * vertsPerSide + sx;
+        const b = a + 1;
+        const c = a + vertsPerSide;
+        const d = c + 1;
+        // CCW upward-facing winding
+        indices.push(a, c, b);
+        indices.push(b, c, d);
+      }
     }
+
+    // Downward skirts along all 4 chunk borders for crack-free LOD transitions
+    const addSkirt = (ixFn: (s: number) => number, izFn: (s: number) => number, flip: boolean) => {
+      const start = vIdx;
+      for (let s = 0; s <= segs; s++) {
+        const ix = ixFn(s);
+        const iz = izFn(s);
+        const x = worldX(ix);
+        const y = getH(ix, iz);
+        const z = worldZ(iz);
+        // Top skirt vert
+        positions[vIdx * 3] = x; positions[vIdx * 3 + 1] = y; positions[vIdx * 3 + 2] = z;
+        normals[vIdx * 3] = 0; normals[vIdx * 3 + 1] = 1; normals[vIdx * 3 + 2] = 0;
+        uvs[vIdx * 2] = 0; uvs[vIdx * 2 + 1] = 0;
+        colors[vIdx * 3] = this.skirtColor.r; colors[vIdx * 3 + 1] = this.skirtColor.g; colors[vIdx * 3 + 2] = this.skirtColor.b;
+        vIdx++;
+        // Bottom skirt vert
+        positions[vIdx * 3] = x; positions[vIdx * 3 + 1] = y - SKIRT_DEPTH; positions[vIdx * 3 + 2] = z;
+        normals[vIdx * 3] = 0; normals[vIdx * 3 + 1] = 1; normals[vIdx * 3 + 2] = 0;
+        uvs[vIdx * 2] = 0; uvs[vIdx * 2 + 1] = 0;
+        colors[vIdx * 3] = this.skirtColor.r; colors[vIdx * 3 + 1] = this.skirtColor.g; colors[vIdx * 3 + 2] = this.skirtColor.b;
+        vIdx++;
+      }
+      for (let s = 0; s < segs; s++) {
+        const t0 = start + s * 2;
+        const b0 = t0 + 1;
+        const t1 = t0 + 2;
+        const b1 = t0 + 3;
+        if (flip) {
+          indices.push(t0, b0, t1);
+          indices.push(t1, b0, b1);
+        } else {
+          indices.push(t0, t1, b0);
+          indices.push(t1, b1, b0);
+        }
+      }
+    };
+
+    addSkirt((s) => ixBase + s * step, () => izBase, false);
+    addSkirt((s) => ixBase + s * step, () => izBase + CHUNK_SEGMENTS_HI, true);
+    addSkirt(() => ixBase, (s) => izBase + s * step, true);
+    addSkirt(() => ixBase + CHUNK_SEGMENTS_HI, (s) => izBase + s * step, false);
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geo.computeVertexNormals();
+    geo.setIndex(indices);
     geo.computeBoundingSphere();
     return geo;
   }
 
   dispose(): void {
     for (const chunk of this.chunks) {
-      for (const geo of chunk.geometries) {
-        geo?.dispose();
-      }
+      for (const geo of chunk.geometries) geo?.dispose();
     }
     this.material.dispose();
   }

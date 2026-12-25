@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { INTERP_DELAY_MS, type PlayerNetState } from '@shared/protocol';
 import type { VehicleSpec } from '@shared/types';
+import type { DesertTextures } from '../world/ProceduralTextures';
 import { createVehicleVisual, type VehicleVisual } from './VehicleMesh';
 
 interface TimedSnapshot {
@@ -20,6 +21,7 @@ export class RemoteVehicle {
   private buffer: TimedSnapshot[] = [];
   private spec: VehicleSpec;
   private scene: THREE.Scene;
+  private textures?: DesertTextures;
   private name: string;
   private color: string;
   private connected = true;
@@ -41,15 +43,17 @@ export class RemoteVehicle {
     name: string,
     color: string,
     spec: VehicleSpec,
-    scene: THREE.Scene
+    scene: THREE.Scene,
+    textures?: DesertTextures
   ) {
     this.sessionId = sessionId;
     this.name = name;
     this.color = color;
     this.scene = scene;
+    this.textures = textures;
     this.spec = { ...spec, bodyColor: color };
 
-    this.visual = createVehicleVisual(this.spec);
+    this.visual = createVehicleVisual(this.spec, textures);
     scene.add(this.visual.root);
     for (const w of this.visual.wheelMeshes) {
       scene.add(w);
@@ -81,35 +85,29 @@ export class RemoteVehicle {
     if (!ctx) return;
     ctx.clearRect(0, 0, 320, 80);
 
-    const pillText = this.connected ? this.name : `${this.name} · RECONNECTING`;
-    ctx.font = '700 28px "Segoe UI", system-ui, sans-serif';
-    const textWidth = ctx.measureText(pillText).width;
-    const padX = 24;
-    const dotSpace = 24;
-    const pillW = Math.min(310, Math.max(120, textWidth + padX * 2 + dotSpace));
-    const pillH = 50;
-    const x = (320 - pillW) / 2;
-    const y = 14;
+    // Clean arcade name tag matching reference: crisp white text + dark shadow + colored downward pointer triangle!
+    const text = this.connected ? this.name : `${this.name} (…)`;
+    ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
 
-    ctx.fillStyle = this.connected ? 'rgba(20, 12, 8, 0.72)' : 'rgba(92, 42, 16, 0.82)';
-    ctx.strokeStyle = this.connected ? this.color : '#fbbf24';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(18, 10, 6, 0.78)';
+    ctx.strokeText(text, 160, 28);
+    ctx.fillStyle = this.connected ? '#ffffff' : '#fde047';
+    ctx.fillText(text, 160, 28);
+
+    // Colored downward pointer triangle
+    ctx.fillStyle = this.connected ? this.color : '#fbbf24';
+    ctx.strokeStyle = 'rgba(18, 10, 6, 0.8)';
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.roundRect(x, y, pillW, pillH, 25);
+    ctx.moveTo(150, 48);
+    ctx.lineTo(170, 48);
+    ctx.lineTo(160, 64);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
-
-    // Seat color dot
-    ctx.fillStyle = this.connected ? this.color : '#fbbf24';
-    ctx.beginPath();
-    ctx.arc(x + 26, y + pillH / 2, 8, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Player name
-    ctx.fillStyle = '#fff6e8';
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillText(pillText, x + 44, y + pillH / 2 + 1, pillW - 60);
 
     this.labelTex.needsUpdate = true;
   }
@@ -121,7 +119,7 @@ export class RemoteVehicle {
       for (const w of this.visual.wheelMeshes) this.scene.remove(w);
       this.visual.dispose();
       this.spec = { ...nextSpec, bodyColor: color };
-      this.visual = createVehicleVisual(this.spec);
+      this.visual = createVehicleVisual(this.spec, this.textures);
       this.scene.add(this.visual.root);
       for (const w of this.visual.wheelMeshes) this.scene.add(w);
     }
@@ -223,17 +221,20 @@ export class RemoteVehicle {
     // World up vector of chassis for suspension offset
     this.tempUp.set(0, 1, 0).applyQuaternion(quat);
 
+    const wPositions: Array<{ x: number; y: number; z: number }> = [];
     for (let i = 0; i < this.spec.wheels.length; i++) {
       const ws = this.spec.wheels[i];
       const wm = this.visual.wheelMeshes[i];
 
       this.tempHard.set(ws.offset.x, ws.offset.y, ws.offset.z).applyQuaternion(quat).add(this.tempPos);
       wm.position.copy(this.tempHard).addScaledVector(this.tempUp, -(wSusp[i] ?? this.spec.suspensionRestLength));
+      wPositions.push({ x: wm.position.x, y: wm.position.y, z: wm.position.z });
 
       this.steerQuat.setFromAxisAngle(this.yAxis, ws.isSteered ? steer : 0);
       this.rollQuat.setFromAxisAngle(this.xAxis, wRot[i] ?? 0);
       wm.quaternion.copy(quat).multiply(this.steerQuat).multiply(this.rollQuat);
     }
+    this.visual.updateSuspension(wPositions);
   }
 
   dispose(scene: THREE.Scene): void {

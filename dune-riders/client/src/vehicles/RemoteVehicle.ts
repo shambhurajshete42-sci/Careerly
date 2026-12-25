@@ -13,12 +13,13 @@ const MAX_EXTRAP_MS = 120;
 
 export class RemoteVehicle {
   readonly sessionId: string;
-  readonly visual: VehicleVisual;
+  visual: VehicleVisual;
   readonly labelSprite: THREE.Sprite;
   private labelCanvas: HTMLCanvasElement;
   private labelTex: THREE.CanvasTexture;
   private buffer: TimedSnapshot[] = [];
   private spec: VehicleSpec;
+  private scene: THREE.Scene;
   private name: string;
   private color: string;
   private connected = true;
@@ -45,6 +46,7 @@ export class RemoteVehicle {
     this.sessionId = sessionId;
     this.name = name;
     this.color = color;
+    this.scene = scene;
     this.spec = { ...spec, bodyColor: color };
 
     this.visual = createVehicleVisual(this.spec);
@@ -112,7 +114,17 @@ export class RemoteVehicle {
     this.labelTex.needsUpdate = true;
   }
 
-  setMeta(name: string, color: string, connected: boolean): void {
+  setMeta(name: string, color: string, connected: boolean, nextSpec?: VehicleSpec): void {
+    const specChanged = nextSpec && (nextSpec.id !== this.spec.id || color !== this.color);
+    if (specChanged && nextSpec) {
+      this.scene.remove(this.visual.root);
+      for (const w of this.visual.wheelMeshes) this.scene.remove(w);
+      this.visual.dispose();
+      this.spec = { ...nextSpec, bodyColor: color };
+      this.visual = createVehicleVisual(this.spec);
+      this.scene.add(this.visual.root);
+      for (const w of this.visual.wheelMeshes) this.scene.add(w);
+    }
     if (name === this.name && color === this.color && connected === this.connected) return;
     this.name = name;
     this.color = color;
@@ -177,11 +189,16 @@ export class RemoteVehicle {
     this.tempQuat.slerpQuaternions(this.tempQ0, this.tempQ1, alpha);
 
     const steer = s0.state.steer + (s1.state.steer - s0.state.steer) * alpha;
-    const wRot: [number, number, number, number] = [0, 0, 0, 0];
-    const wSusp: [number, number, number, number] = [0, 0, 0, 0];
-    for (let i = 0; i < 4; i++) {
-      wRot[i] = s0.state.wRot[i] + (s1.state.wRot[i] - s0.state.wRot[i]) * alpha;
-      wSusp[i] = s0.state.wSusp[i] + (s1.state.wSusp[i] - s0.state.wSusp[i]) * alpha;
+    const wCount = this.spec.wheels.length;
+    const wRot: number[] = [];
+    const wSusp: number[] = [];
+    for (let i = 0; i < wCount; i++) {
+      const r0 = s0.state.wRot[i] ?? 0;
+      const r1 = s1.state.wRot[i] ?? r0;
+      const u0 = s0.state.wSusp[i] ?? this.spec.suspensionRestLength;
+      const u1 = s1.state.wSusp[i] ?? u0;
+      wRot.push(r0 + (r1 - r0) * alpha);
+      wSusp.push(u0 + (u1 - u0) * alpha);
     }
 
     this.applyState(x, y, z, this.tempQuat, steer, wRot, wSusp);
@@ -193,15 +210,15 @@ export class RemoteVehicle {
     z: number,
     quat: THREE.Quaternion,
     steer: number,
-    wRot: [number, number, number, number],
-    wSusp: [number, number, number, number]
+    wRot: number[],
+    wSusp: number[]
   ): void {
     this.tempPos.set(x, y, z);
     this.visual.root.position.copy(this.tempPos);
     this.visual.root.quaternion.copy(quat);
 
-    // Floating nametag gently sits above roll cage
-    this.labelSprite.position.set(x, y + 2.55, z);
+    // Floating nametag gently sits above each vehicle's roof
+    this.labelSprite.position.set(x, y + this.spec.tagHeight, z);
 
     // World up vector of chassis for suspension offset
     this.tempUp.set(0, 1, 0).applyQuaternion(quat);
@@ -211,10 +228,10 @@ export class RemoteVehicle {
       const wm = this.visual.wheelMeshes[i];
 
       this.tempHard.set(ws.offset.x, ws.offset.y, ws.offset.z).applyQuaternion(quat).add(this.tempPos);
-      wm.position.copy(this.tempHard).addScaledVector(this.tempUp, -wSusp[i]);
+      wm.position.copy(this.tempHard).addScaledVector(this.tempUp, -(wSusp[i] ?? this.spec.suspensionRestLength));
 
       this.steerQuat.setFromAxisAngle(this.yAxis, ws.isSteered ? steer : 0);
-      this.rollQuat.setFromAxisAngle(this.xAxis, wRot[i]);
+      this.rollQuat.setFromAxisAngle(this.xAxis, wRot[i] ?? 0);
       wm.quaternion.copy(quat).multiply(this.steerQuat).multiply(this.rollQuat);
     }
   }

@@ -1,4 +1,5 @@
 import { Client, getStateCallbacks, type Room } from '@colyseus/sdk';
+import type { VehicleId } from '@shared/types';
 import {
   DEFAULT_SERVER_PORT,
   ROOM_NAME,
@@ -82,11 +83,11 @@ export class MultiplayerClient {
     return this.room !== null;
   }
 
-  async createRoom(name: string, seed?: number): Promise<JoinedRoomInfo> {
+  async createRoom(name: string, seed?: number, vehicleId: VehicleId = 'buggy', color?: string): Promise<JoinedRoomInfo> {
     this.manualLeave = false;
     this.events.onStatus('connecting');
     try {
-      const opts: JoinRoomOptions = { name, seed, vehicleId: 'buggy' };
+      const opts: JoinRoomOptions = { name, seed, vehicleId, color };
       const room = await this.client.create(ROOM_NAME, opts);
       return await this.attachRoom(room, name);
     } catch (err) {
@@ -95,7 +96,7 @@ export class MultiplayerClient {
     }
   }
 
-  async joinByCode(rawCode: string, name: string): Promise<JoinedRoomInfo> {
+  async joinByCode(rawCode: string, name: string, vehicleId: VehicleId = 'buggy', color?: string): Promise<JoinedRoomInfo> {
     this.manualLeave = false;
     const code = normalizeRoomCode(rawCode);
     this.events.onStatus('connecting');
@@ -112,7 +113,7 @@ export class MultiplayerClient {
         throw new Error(msg);
       }
       const info = (await res.json()) as RoomLookupResponse;
-      const room = await this.client.joinById(info.roomId, { name, vehicleId: 'buggy' } satisfies JoinRoomOptions);
+      const room = await this.client.joinById(info.roomId, { name, vehicleId, color } satisfies JoinRoomOptions);
       return await this.attachRoom(room, name);
     } catch (err) {
       this.events.onStatus('offline');
@@ -203,12 +204,16 @@ export class MultiplayerClient {
         Number(p.wRot1 ?? 0),
         Number(p.wRot2 ?? 0),
         Number(p.wRot3 ?? 0),
+        Number(p.wRot4 ?? 0),
+        Number(p.wRot5 ?? 0),
       ],
       wSusp: [
         Number(p.wSusp0 ?? 0.55),
         Number(p.wSusp1 ?? 0.55),
         Number(p.wSusp2 ?? 0.55),
         Number(p.wSusp3 ?? 0.55),
+        Number(p.wSusp4 ?? 0.55),
+        Number(p.wSusp5 ?? 0.55),
       ],
     };
   }
@@ -336,6 +341,15 @@ export class MultiplayerClient {
       this.room.send('state', state);
     } catch {
       // ignore send failures during brief disconnects
+    }
+  }
+
+  sendVehicleChoice(vehicleId: VehicleId, color: string): void {
+    if (!this.room || this.reconnecting) return;
+    try {
+      this.room.send('vehicle', { vehicleId, color });
+    } catch {
+      // ignore
     }
   }
 

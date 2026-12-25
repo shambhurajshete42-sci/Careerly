@@ -445,7 +445,10 @@ export class PhysicsWorld {
           speedKmh < effectiveMaxKmh * taperStart
             ? 1.0
             : 1 - (speedKmh - effectiveMaxKmh * taperStart) / (effectiveMaxKmh * (1 - taperStart));
-        engineForce = t.engineForce * input.throttle * Math.max(0.18, taper);
+        // Uphill climbing torque bonus distinguishes Rock Crawler / Monster / 6x6 Hauler from fast flat racers
+        const fwdY = 2 * (rot.y * rot.z - rot.w * rot.x);
+        const climbScale = fwdY > 0.08 ? 1 + (this.spec.climbTorqueBonus - 1) * Math.min(1, fwdY * 2.5) : 1;
+        engineForce = t.engineForce * input.throttle * Math.max(0.18, taper) * climbScale;
       }
     } else if (input.brake > 0) {
       if (speedKmh > 2.5) {
@@ -534,7 +537,12 @@ export class PhysicsWorld {
 
     if (groundedBefore > 0) {
       applyAntiRoll(0, 1, t.antiRollFront);
-      applyAntiRoll(2, 3, t.antiRollRear);
+      const lastL = this.spec.wheels.length - 2;
+      const lastR = this.spec.wheels.length - 1;
+      applyAntiRoll(lastL, lastR, t.antiRollRear);
+      if (this.spec.wheels.length >= 6) {
+        applyAntiRoll(2, 3, t.antiRollRear * 0.75);
+      }
     }
 
     // 4. Handbrake drift assist & smooth recovery yaw damping
@@ -669,6 +677,27 @@ export class PhysicsWorld {
       steerAngle: this.currentSteer,
       slipAngleDeg,
     };
+  }
+
+  /** Swap vehicle chassis & wheel layout in place while preserving heading & position. */
+  swapVehicle(newSpec: VehicleSpec, newTuning: BuggyTuning): void {
+    const curPos = this.chassisBody.translation();
+    const rot = this.chassisBody.rotation();
+    const siny = 2 * (rot.w * rot.y + rot.x * rot.z);
+    const cosy = 1 - 2 * (rot.y * rot.y + rot.z * rot.z);
+    const yaw = Math.atan2(siny, cosy);
+
+    this.controller.free();
+    this.world.removeRigidBody(this.chassisBody);
+
+    this.spec = newSpec;
+    this.tuning = cloneBuggyTuning(newTuning);
+    this.spawnPos = { x: curPos.x, z: curPos.z, yaw };
+    this.currentSteer = 0;
+    this.airborneTime = 0;
+    this.recoveryTimer = 0;
+    this.wasHandbraking = false;
+    this.createVehicle();
   }
 
   dispose(): void {

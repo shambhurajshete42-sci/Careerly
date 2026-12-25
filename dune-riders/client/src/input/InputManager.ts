@@ -5,10 +5,16 @@ export class InputManager {
   private resetRequested = false;
   private onCameraCycle: () => void;
   private onTuningToggle: () => void;
+  private onGarageToggle: () => void;
 
-  constructor(onCameraCycle: () => void, onTuningToggle: () => void) {
+  constructor(
+    onCameraCycle: () => void,
+    onTuningToggle: () => void,
+    onGarageToggle: () => void
+  ) {
     this.onCameraCycle = onCameraCycle;
     this.onTuningToggle = onTuningToggle;
+    this.onGarageToggle = onGarageToggle;
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
@@ -40,6 +46,8 @@ export class InputManager {
         this.onCameraCycle();
       } else if (e.code === 'KeyT') {
         this.onTuningToggle();
+      } else if (e.code === 'KeyV') {
+        this.onGarageToggle();
       }
     }
     this.keys.add(e.code);

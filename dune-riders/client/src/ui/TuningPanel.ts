@@ -256,6 +256,12 @@ export class TuningPanel {
     return def.unit ? `${num} ${def.unit}` : num;
   }
 
+  /** Refresh sliders when the active vehicle changes. */
+  setTuning(next: BuggyTuning): void {
+    this.tuning = cloneBuggyTuning(next);
+    this.syncSliders();
+  }
+
   private syncSliders(): void {
     for (const b of this.bindings) {
       const v = b.def.get(this.tuning);

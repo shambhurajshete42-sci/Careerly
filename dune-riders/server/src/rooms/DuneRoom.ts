@@ -80,17 +80,33 @@ export class DuneRoom extends Room<{ state: DuneRoomState }> {
       if (isFiniteNum(payload.grounded)) player.grounded = Math.round(clamp(payload.grounded, 0, 4));
       player.handbrake = Boolean(payload.handbrake);
 
-      if (Array.isArray(payload.wRot) && payload.wRot.length === 4) {
+      if (Array.isArray(payload.wRot)) {
         if (isFiniteNum(payload.wRot[0])) player.wRot0 = payload.wRot[0];
         if (isFiniteNum(payload.wRot[1])) player.wRot1 = payload.wRot[1];
         if (isFiniteNum(payload.wRot[2])) player.wRot2 = payload.wRot[2];
         if (isFiniteNum(payload.wRot[3])) player.wRot3 = payload.wRot[3];
+        if (isFiniteNum(payload.wRot[4])) player.wRot4 = payload.wRot[4];
+        if (isFiniteNum(payload.wRot[5])) player.wRot5 = payload.wRot[5];
       }
-      if (Array.isArray(payload.wSusp) && payload.wSusp.length === 4) {
-        if (isFiniteNum(payload.wSusp[0])) player.wSusp0 = clamp(payload.wSusp[0], 0, 2);
-        if (isFiniteNum(payload.wSusp[1])) player.wSusp1 = clamp(payload.wSusp[1], 0, 2);
-        if (isFiniteNum(payload.wSusp[2])) player.wSusp2 = clamp(payload.wSusp[2], 0, 2);
-        if (isFiniteNum(payload.wSusp[3])) player.wSusp3 = clamp(payload.wSusp[3], 0, 2);
+      if (Array.isArray(payload.wSusp)) {
+        if (isFiniteNum(payload.wSusp[0])) player.wSusp0 = clamp(payload.wSusp[0], 0, 2.5);
+        if (isFiniteNum(payload.wSusp[1])) player.wSusp1 = clamp(payload.wSusp[1], 0, 2.5);
+        if (isFiniteNum(payload.wSusp[2])) player.wSusp2 = clamp(payload.wSusp[2], 0, 2.5);
+        if (isFiniteNum(payload.wSusp[3])) player.wSusp3 = clamp(payload.wSusp[3], 0, 2.5);
+        if (isFiniteNum(payload.wSusp[4])) player.wSusp4 = clamp(payload.wSusp[4], 0, 2.5);
+        if (isFiniteNum(payload.wSusp[5])) player.wSusp5 = clamp(payload.wSusp[5], 0, 2.5);
+      }
+    });
+
+    // Live vehicle & paint color switching in multiplayer
+    this.onMessage('vehicle', (client, payload: { vehicleId?: string; color?: string }) => {
+      const player = this.state.players.get(client.sessionId);
+      if (!player || !payload) return;
+      if (typeof payload.vehicleId === 'string' && /^[a-z]{3,12}$/.test(payload.vehicleId)) {
+        player.vehicleId = payload.vehicleId;
+      }
+      if (typeof payload.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(payload.color)) {
+        player.color = payload.color;
       }
     });
 
@@ -112,7 +128,10 @@ export class DuneRoom extends Room<{ state: DuneRoomState }> {
     player.sessionId = client.sessionId;
     player.seatIndex = seatIndex;
     player.name = sanitizePlayerName(options?.name, `Rider ${seatIndex + 1}`);
-    player.color = PLAYER_COLORS[seatIndex % PLAYER_COLORS.length];
+    player.color =
+      typeof options?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(options.color)
+        ? options.color
+        : PLAYER_COLORS[seatIndex % PLAYER_COLORS.length];
     player.vehicleId = options?.vehicleId || 'buggy';
     player.connected = true;
 

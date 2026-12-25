@@ -26,15 +26,19 @@ export class PlayerSchema extends Schema {
   grounded = 4;
   handbrake = false;
 
-  // Wheel animation values (spin & suspension lengths)
+  // Wheel animation values (up to 6 wheels for the 6x6 Hauler)
   wRot0 = 0;
   wRot1 = 0;
   wRot2 = 0;
   wRot3 = 0;
+  wRot4 = 0;
+  wRot5 = 0;
   wSusp0 = 0.55;
   wSusp1 = 0.55;
   wSusp2 = 0.55;
   wSusp3 = 0.55;
+  wSusp4 = 0.55;
+  wSusp5 = 0.55;
 }
 
 defineTypes(PlayerSchema, {
@@ -62,10 +66,14 @@ defineTypes(PlayerSchema, {
   wRot1: 'float32',
   wRot2: 'float32',
   wRot3: 'float32',
+  wRot4: 'float32',
+  wRot5: 'float32',
   wSusp0: 'float32',
   wSusp1: 'float32',
   wSusp2: 'float32',
   wSusp3: 'float32',
+  wSusp4: 'float32',
+  wSusp5: 'float32',
 });
 
 export class DuneRoomState extends Schema {

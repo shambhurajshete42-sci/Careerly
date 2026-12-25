@@ -36,15 +36,16 @@ export interface PlayerNetState {
   steer: number;
   grounded: number;
   handbrake: boolean;
-  /** Wheel spin angles [fl, fr, rl, rr]. */
-  wRot: [number, number, number, number];
-  /** Wheel suspension lengths [fl, fr, rl, rr]. */
-  wSusp: [number, number, number, number];
+  /** Wheel spin angles (up to 6 wheels for the 6x6 Hauler). */
+  wRot: number[];
+  /** Wheel suspension lengths (up to 6 wheels for the 6x6 Hauler). */
+  wSusp: number[];
 }
 
 export interface JoinRoomOptions {
   name: string;
   vehicleId?: VehicleId;
+  color?: string;
   seed?: number;
 }
 

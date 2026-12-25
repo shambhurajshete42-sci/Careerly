@@ -1,4 +1,12 @@
-export type VehicleId = 'buggy' | 'pickup' | 'monster';
+export type VehicleId =
+  | 'buggy'
+  | 'pickup'
+  | 'monster'
+  | 'rally'
+  | 'crawler'
+  | 'quad'
+  | 'trophy'
+  | 'hauler';
 
 export type SurfaceType = 'sand' | 'packed' | 'rock' | 'oasis';
 
@@ -10,7 +18,7 @@ export interface Vec3 {
 
 export interface VehicleWheelSpec {
   id: string;
-  /** Local attachment point relative to chassis center (+Z forward, +Y up, -X right). */
+  /** Local attachment point relative to chassis center (+Z forward, +Y up, +X left, -X right). */
   offset: Vec3;
   isFront: boolean;
   isDriven: boolean;
@@ -19,15 +27,27 @@ export interface VehicleWheelSpec {
   width: number;
 }
 
+export interface VehicleStats {
+  speed: number; // 1..100
+  accel: number; // 1..100
+  grip: number; // 1..100
+  climbing: number; // 1..100
+  weight: number; // 1..100
+}
+
 export interface VehicleSpec {
   id: VehicleId;
   name: string;
-  description: string;
+  tagline: string;
+  strength: string;
+  weakness: string;
+  stats: VehicleStats;
+  driveType: 'RWD' | 'AWD' | '6WD';
   mass: number;
   /** Chassis collider half-extents (width/2, height/2, length/2). */
   chassisHalfExtents: Vec3;
-  /** Vertical offset applied to chassis rigid body COM (negative = lower, more stable). */
   chassisVisualOffsetY: number;
+  comOffsetY: number;
   /** Suspension settings for Rapier DynamicRayCastVehicleController. */
   suspensionRestLength: number;
   suspensionStiffness: number;
@@ -35,18 +55,25 @@ export interface VehicleSpec {
   suspensionRelaxation: number;
   maxSuspensionTravel: number;
   maxSuspensionForce: number;
-  /** Tire grip (lateral friction slip in Rapier). */
+  antiRollFront: number;
+  antiRollRear: number;
+  /** Tire grip & drive limits. */
   frictionSlip: number;
-  /** Engine force & limits. */
   engineForce: number;
   reverseForce: number;
   brakeForce: number;
   handbrakeForce: number;
   maxSpeedKmh: number;
   maxSteerAngle: number;
-  /** Extra linear drag factor on loose sand. */
+  /** Surface modifiers so every vehicle shines in different zones. */
   sandDrag: number;
-  /** Colors for low-poly procedural mesh. */
+  sandSpeedCap: number;
+  rockGripBonus: number;
+  climbTorqueBonus: number;
+  /** Presentation offsets. */
+  tagHeight: number;
+  cameraDistScale: number;
+  cameraHeightOffset: number;
   bodyColor: string;
   accentColor: string;
   wheels: VehicleWheelSpec[];
@@ -55,7 +82,7 @@ export interface VehicleSpec {
 export interface InputState {
   throttle: number; // 0..1
   brake: number; // 0..1
-  steer: number; // -1 (left) .. +1 (right)
+  steer: number; // -1 (right) .. +1 (left)
   handbrake: boolean;
   reset: boolean;
 }

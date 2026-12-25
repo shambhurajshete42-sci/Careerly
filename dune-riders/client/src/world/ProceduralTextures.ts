@@ -1,14 +1,15 @@
 import * as THREE from 'three';
 
 export interface DesertTextures {
-  sandBump: THREE.CanvasTexture;
+  sandNormal: THREE.CanvasTexture;
   sandGrain: THREE.CanvasTexture;
-  rockBump: THREE.CanvasTexture;
-  waterBump: THREE.CanvasTexture;
+  rockNormal: THREE.CanvasTexture;
+  waterNormal: THREE.CanvasTexture;
   dustSprite: THREE.CanvasTexture;
   tireTrack: THREE.CanvasTexture;
   treadBump: THREE.CanvasTexture;
   gateChevron: THREE.CanvasTexture;
+  contactShadow: THREE.CanvasTexture;
   dispose(): void;
 }
 
@@ -27,111 +28,121 @@ function setupRepeat(tex: THREE.CanvasTexture, rx: number, ry: number): THREE.Ca
   return tex;
 }
 
-export function createDesertTextures(): DesertTextures {
-  // 1. Tileable sand ripple bump map (organic wind-carved dunes)
-  const [sbC, sbCtx] = makeCanvas(512, 512);
-  const sbImg = sbCtx.createImageData(512, 512);
-  for (let y = 0; y < 512; y++) {
-    for (let x = 0; x < 512; x++) {
-      const u = (x / 512) * Math.PI * 2;
-      const v = (y / 512) * Math.PI * 2;
-      // Periodic wind ripples + micro sand grain
-      const warp = Math.sin(u * 2 + Math.cos(v * 3)) * 0.55 + Math.cos(u * 3 - v * 2) * 0.25;
-      const ripple = Math.sin(v * 14 + warp * 2.2) * 0.5 + 0.5;
-      const subRipple = Math.sin(v * 28 + u * 4 + warp) * 0.5 + 0.5;
-      const grain = (Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1;
-      const gAbs = Math.abs(grain);
-      const val = Math.max(0, Math.min(255, (ripple * 0.62 + subRipple * 0.22 + gAbs * 0.16) * 255));
-      const idx = (y * 512 + x) * 4;
-      sbImg.data[idx] = val;
-      sbImg.data[idx + 1] = val;
-      sbImg.data[idx + 2] = val;
-      sbImg.data[idx + 3] = 255;
+/** Converts a tileable grayscale height buffer [0..1] into a crisp RGB tangent-space normal map. */
+function heightToNormalTexture(heights: Float32Array, size: number, strength: number): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(size, size);
+  const img = ctx.createImageData(size, size);
+  const at = (x: number, y: number) => heights[((y + size) % size) * size + ((x + size) % size)];
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Sobel gradient for smooth tileable normals
+      const tl = at(x - 1, y - 1);
+      const t = at(x, y - 1);
+      const tr = at(x + 1, y - 1);
+      const l = at(x - 1, y);
+      const r = at(x + 1, y);
+      const bl = at(x - 1, y + 1);
+      const b = at(x, y + 1);
+      const br = at(x + 1, y + 1);
+
+      const dx = (tr + 2 * r + br - (tl + 2 * l + bl)) * strength;
+      const dy = (bl + 2 * b + br - (tl + 2 * t + tr)) * strength;
+      const dz = 1.0;
+      const invLen = 1 / Math.hypot(dx, dy, dz);
+
+      const idx = (y * size + x) * 4;
+      img.data[idx] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
+      img.data[idx + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
+      img.data[idx + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      img.data[idx + 3] = 255;
     }
   }
-  sbCtx.putImageData(sbImg, 0, 0);
-  const sandBump = setupRepeat(new THREE.CanvasTexture(sbC), 52, 52);
+  ctx.putImageData(img, 0, 0);
+  return new THREE.CanvasTexture(c);
+}
 
-  // 2. Subtle sand albedo variation map (multiplies vertex biome colors cleanly)
+export function createDesertTextures(): DesertTextures {
+  // 1. Real tangent-space Sand Ripple Normal Map (512x512 tileable)
+  const sSize = 512;
+  const sH = new Float32Array(sSize * sSize);
+  for (let y = 0; y < sSize; y++) {
+    const v = (y / sSize) * Math.PI * 2;
+    for (let x = 0; x < sSize; x++) {
+      const u = (x / sSize) * Math.PI * 2;
+      const warp = Math.sin(u * 2 + Math.cos(v * 3)) * 0.65 + Math.cos(u * 3 - v * 2) * 0.3;
+      const primary = Math.sin(v * 16 + warp * 2.4) * 0.5 + 0.5;
+      const sharp = Math.pow(primary, 0.72); // crisp wind-sculpted dune crests!
+      const secondary = Math.sin(v * 32 + u * 4 + warp * 1.1) * 0.5 + 0.5;
+      const grain = Math.abs((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1);
+      sH[y * sSize + x] = sharp * 0.65 + secondary * 0.22 + grain * 0.13;
+    }
+  }
+  const sandNormal = setupRepeat(heightToNormalTexture(sH, sSize, 2.3), 56, 56);
+
+  // 2. Subtle sand albedo variation map (multiplies vertex biome colors)
   const [sgC, sgCtx] = makeCanvas(512, 512);
   const sgImg = sgCtx.createImageData(512, 512);
   for (let y = 0; y < 512; y++) {
     for (let x = 0; x < 512; x++) {
-      const u = (x / 512) * Math.PI * 2;
-      const v = (y / 512) * Math.PI * 2;
-      const wave = Math.sin(v * 14 + Math.sin(u * 2 + Math.cos(v * 3)) * 1.2) * 0.055;
-      const streak = Math.sin(u * 5 + Math.sin(v * 2) * 1.4) * 0.035;
-      const speckle = (((Math.sin(x * 41.3 + y * 117.7) * 19573.13) % 1) + 1) % 1;
-      const base = 0.94 + wave + streak + (speckle - 0.5) * 0.08;
+      const h = sH[y * 512 + x];
+      const speckle = Math.abs((Math.sin(x * 41.3 + y * 117.7) * 19573.13) % 1);
+      const base = 0.87 + h * 0.15 + (speckle - 0.5) * 0.08;
       const idx = (y * 512 + x) * 4;
       sgImg.data[idx] = Math.min(255, Math.max(0, Math.round(base * 255)));
-      sgImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round(base * 248)));
-      sgImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(base * 238)));
+      sgImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round(base * 246)));
+      sgImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(base * 232)));
       sgImg.data[idx + 3] = 255;
     }
   }
   sgCtx.putImageData(sgImg, 0, 0);
-  const sandGrain = setupRepeat(new THREE.CanvasTexture(sgC), 52, 52);
+  const sandGrain = setupRepeat(new THREE.CanvasTexture(sgC), 56, 56);
   sandGrain.colorSpace = THREE.SRGBColorSpace;
 
-  // 3. Stratified sandstone rock bump map
-  const [rbC, rbCtx] = makeCanvas(256, 256);
-  const rbImg = rbCtx.createImageData(256, 256);
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 256; x++) {
-      const u = (x / 256) * Math.PI * 2;
-      const v = (y / 256) * Math.PI * 2;
-      const strata = Math.sin(v * 10 + Math.sin(u * 3) * 0.9) * 0.45 + 0.5;
-      const crack = Math.pow(Math.abs(Math.sin(u * 6 + v * 2 + Math.sin(v * 5) * 0.6)), 0.35);
+  // 3. Stratified Sandstone Rock Normal Map (256x256 tileable)
+  const rSize = 256;
+  const rH = new Float32Array(rSize * rSize);
+  for (let y = 0; y < rSize; y++) {
+    const v = (y / rSize) * Math.PI * 2;
+    for (let x = 0; x < rSize; x++) {
+      const u = (x / rSize) * Math.PI * 2;
+      const strata = Math.sin(v * 11 + Math.sin(u * 3) * 0.85) * 0.5 + 0.5;
+      const strata2 = Math.sin(v * 23 - Math.cos(u * 4) * 0.5) * 0.5 + 0.5;
+      const crack = Math.pow(Math.abs(Math.sin(u * 5 + v * 2 + Math.sin(v * 4) * 0.8)), 0.45);
       const grit = Math.abs((Math.sin(x * 19.3 + y * 53.7) * 14923.5) % 1);
-      const val = Math.min(255, Math.max(0, (strata * 0.55 + crack * 0.3 + grit * 0.15) * 255));
-      const idx = (y * 256 + x) * 4;
-      rbImg.data[idx] = val;
-      rbImg.data[idx + 1] = val;
-      rbImg.data[idx + 2] = val;
-      rbImg.data[idx + 3] = 255;
+      rH[y * rSize + x] = strata * 0.46 + strata2 * 0.22 + crack * 0.22 + grit * 0.1;
     }
   }
-  rbCtx.putImageData(rbImg, 0, 0);
-  const rockBump = setupRepeat(new THREE.CanvasTexture(rbC), 2, 2);
+  const rockNormal = setupRepeat(heightToNormalTexture(rH, rSize, 2.8), 2, 2);
 
-  // 4. Oasis water ripple bump map
-  const [wbC, wbCtx] = makeCanvas(256, 256);
-  const wbImg = wbCtx.createImageData(256, 256);
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 256; x++) {
-      const u = (x / 256) * Math.PI * 2;
-      const v = (y / 256) * Math.PI * 2;
-      const w1 = Math.sin(u * 6 + Math.cos(v * 4)) * 0.5 + 0.5;
-      const w2 = Math.cos(v * 8 - Math.sin(u * 5)) * 0.5 + 0.5;
-      const w3 = Math.sin((u + v) * 10) * 0.5 + 0.5;
-      const val = Math.round((w1 * 0.4 + w2 * 0.4 + w3 * 0.2) * 255);
-      const idx = (y * 256 + x) * 4;
-      wbImg.data[idx] = val;
-      wbImg.data[idx + 1] = val;
-      wbImg.data[idx + 2] = val;
-      wbImg.data[idx + 3] = 255;
+  // 4. Oasis Water Ripple Normal Map (256x256 tileable)
+  const wSize = 256;
+  const wH = new Float32Array(wSize * wSize);
+  for (let y = 0; y < wSize; y++) {
+    const v = (y / wSize) * Math.PI * 2;
+    for (let x = 0; x < wSize; x++) {
+      const u = (x / wSize) * Math.PI * 2;
+      wH[y * wSize + x] =
+        (Math.sin(u * 5 + Math.cos(v * 4)) * 0.35 +
+          Math.cos(v * 7 - Math.sin(u * 6)) * 0.35 +
+          Math.sin((u + v) * 11) * 0.3) * 0.5 + 0.5;
     }
   }
-  wbCtx.putImageData(wbImg, 0, 0);
-  const waterBump = setupRepeat(new THREE.CanvasTexture(wbC), 4, 4);
+  const waterNormal = setupRepeat(heightToNormalTexture(wH, wSize, 1.5), 5, 5);
 
-  // 5. Soft sunlit radial dust puff sprite
+  // 5. Soft billowing sunlit dust puff sprite
   const [dC, dCtx] = makeCanvas(128, 128);
   const grad = dCtx.createRadialGradient(64, 64, 4, 64, 64, 62);
-  grad.addColorStop(0.0, 'rgba(255, 224, 176, 0.92)');
-  grad.addColorStop(0.32, 'rgba(232, 176, 118, 0.65)');
-  grad.addColorStop(0.68, 'rgba(198, 134, 80, 0.24)');
+  grad.addColorStop(0.0, 'rgba(255, 228, 182, 0.94)');
+  grad.addColorStop(0.32, 'rgba(232, 174, 114, 0.66)');
+  grad.addColorStop(0.68, 'rgba(196, 132, 78, 0.24)');
   grad.addColorStop(1.0, 'rgba(180, 118, 68, 0.0)');
   dCtx.fillStyle = grad;
   dCtx.fillRect(0, 0, 128, 128);
-  // Add soft internal billowing puffs
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const px = 64 + Math.cos(a) * 18;
-    const py = 64 + Math.sin(a) * 14;
-    const g2 = dCtx.createRadialGradient(px, py, 2, px, py, 28);
-    g2.addColorStop(0, 'rgba(255, 232, 192, 0.35)');
+    const g2 = dCtx.createRadialGradient(64 + Math.cos(a) * 18, 64 + Math.sin(a) * 14, 2, 64 + Math.cos(a) * 18, 64 + Math.sin(a) * 14, 28);
+    g2.addColorStop(0, 'rgba(255, 236, 198, 0.36)');
     g2.addColorStop(1, 'rgba(220, 160, 100, 0)');
     dCtx.fillStyle = g2;
     dCtx.fillRect(0, 0, 128, 128);
@@ -139,81 +150,88 @@ export function createDesertTextures(): DesertTextures {
   const dustSprite = new THREE.CanvasTexture(dC);
   dustSprite.colorSpace = THREE.SRGBColorSpace;
 
-  // 6. Knobby sand tire track imprint decal
+  // 6. Knobby sand tire track decal
   const [ttC, ttCtx] = makeCanvas(64, 128);
   ttCtx.clearRect(0, 0, 64, 128);
-  ttCtx.fillStyle = 'rgba(105, 58, 28, 0.42)';
+  ttCtx.fillStyle = 'rgba(96, 52, 24, 0.45)';
   ttCtx.fillRect(8, 0, 48, 128);
-  ttCtx.fillStyle = 'rgba(72, 36, 16, 0.72)';
+  ttCtx.fillStyle = 'rgba(66, 32, 12, 0.78)';
   for (let y = 0; y < 128; y += 20) {
-    ttCtx.fillRect(6, y + 2, 18, 9);
-    ttCtx.fillRect(40, y + 10, 18, 9);
+    ttCtx.fillRect(5, y + 2, 19, 9);
+    ttCtx.fillRect(40, y + 10, 19, 9);
     ttCtx.fillRect(24, y + 6, 16, 6);
   }
   const tireTrack = new THREE.CanvasTexture(ttC);
   tireTrack.colorSpace = THREE.SRGBColorSpace;
 
-  // 7. Off-road deep rubber tire tread bump map
+  // 7. Off-road tire tread bump map
   const [trC, trCtx] = makeCanvas(256, 128);
-  trCtx.fillStyle = '#303030';
+  trCtx.fillStyle = '#282828';
   trCtx.fillRect(0, 0, 256, 128);
-  trCtx.fillStyle = '#f0f0f0';
+  trCtx.fillStyle = '#f5f5f5';
   for (let x = 0; x < 256; x += 24) {
     trCtx.beginPath();
-    trCtx.moveTo(x + 2, 6);
-    trCtx.lineTo(x + 14, 6);
-    trCtx.lineTo(x + 18, 56);
-    trCtx.lineTo(x + 6, 56);
-    trCtx.closePath();
-    trCtx.fill();
-
+    trCtx.moveTo(x + 2, 4); trCtx.lineTo(x + 14, 4); trCtx.lineTo(x + 19, 58); trCtx.lineTo(x + 7, 58);
+    trCtx.closePath(); trCtx.fill();
     trCtx.beginPath();
-    trCtx.moveTo(x + 10, 72);
-    trCtx.lineTo(x + 22, 72);
-    trCtx.lineTo(x + 18, 122);
-    trCtx.lineTo(x + 6, 122);
-    trCtx.closePath();
-    trCtx.fill();
+    trCtx.moveTo(x + 10, 70); trCtx.lineTo(x + 22, 70); trCtx.lineTo(x + 17, 124); trCtx.lineTo(x + 5, 124);
+    trCtx.closePath(); trCtx.fill();
   }
   const treadBump = setupRepeat(new THREE.CanvasTexture(trC), 3, 1);
 
-  // 8. Glowing holographic race gate chevron banner texture
+  // 8. Glowing neon holographic race gate chevron texture
   const [gcC, gcCtx] = makeCanvas(512, 64);
-  gcCtx.fillStyle = 'rgba(14, 48, 92, 0.72)';
+  gcCtx.fillStyle = 'rgba(14, 48, 92, 0.74)';
   gcCtx.fillRect(0, 0, 512, 64);
   gcCtx.strokeStyle = '#7dd3fc';
   gcCtx.lineWidth = 6;
   for (let x = -32; x < 544; x += 48) {
     gcCtx.beginPath();
-    gcCtx.moveTo(x, 12);
-    gcCtx.lineTo(x + 22, 32);
-    gcCtx.lineTo(x, 52);
+    gcCtx.moveTo(x, 12); gcCtx.lineTo(x + 22, 32); gcCtx.lineTo(x, 52);
     gcCtx.stroke();
   }
-  gcCtx.fillStyle = 'rgba(186, 230, 253, 0.85)';
+  gcCtx.fillStyle = 'rgba(186, 230, 253, 0.9)';
   gcCtx.fillRect(0, 0, 512, 5);
   gcCtx.fillRect(0, 59, 512, 5);
   const gateChevron = setupRepeat(new THREE.CanvasTexture(gcC), 1, 1);
   gateChevron.colorSpace = THREE.SRGBColorSpace;
 
+  // 9. Soft grounded contact-AO shadow blob beneath every vehicle chassis
+  const [csC, csCtx] = makeCanvas(128, 256);
+  csCtx.clearRect(0, 0, 128, 256);
+  const cGrad = csCtx.createRadialGradient(64, 128, 12, 64, 128, 118);
+  cGrad.addColorStop(0.0, 'rgba(30, 14, 6, 0.78)');
+  cGrad.addColorStop(0.55, 'rgba(36, 16, 8, 0.42)');
+  cGrad.addColorStop(1.0, 'rgba(36, 16, 8, 0.0)');
+  csCtx.save();
+  csCtx.translate(64, 128);
+  csCtx.scale(0.58, 1.0);
+  csCtx.translate(-64, -128);
+  csCtx.fillStyle = cGrad;
+  csCtx.fillRect(-64, 0, 256, 256);
+  csCtx.restore();
+  const contactShadow = new THREE.CanvasTexture(csC);
+
   return {
-    sandBump,
+    sandNormal,
     sandGrain,
-    rockBump,
-    waterBump,
+    rockNormal,
+    waterNormal,
     dustSprite,
     tireTrack,
     treadBump,
     gateChevron,
+    contactShadow,
     dispose() {
-      sandBump.dispose();
+      sandNormal.dispose();
       sandGrain.dispose();
-      rockBump.dispose();
-      waterBump.dispose();
+      rockNormal.dispose();
+      waterNormal.dispose();
       dustSprite.dispose();
       tireTrack.dispose();
       treadBump.dispose();
       gateChevron.dispose();
+      contactShadow.dispose();
     },
   };
 }

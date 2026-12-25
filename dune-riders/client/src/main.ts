@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { type BuggyTuning } from '@shared/buggyTuning';
 import { NET_SEND_HZ, type PlayerNetState } from '@shared/protocol';
 import { DEFAULT_SEED, WORLD_SIZE, generateDesertMap, type DesertMap } from '@shared/terrain';
@@ -58,15 +62,27 @@ async function bootstrap() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.06;
   appEl.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(activeTuning.baseFov, window.innerWidth / window.innerHeight, 0.3, 2400);
 
+  // Cinematic subtle bloom pass (sun disc, LED brake lights, roof light bar, holo gates)
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(window.innerWidth, window.innerHeight),
+    0.24, // crisp subtle glow on sun, brake LEDs & holo gates without washing sand
+    0.35,
+    0.96
+  );
+  composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
+
   let currentSeed = DEFAULT_SEED;
   let map: DesertMap = generateDesertMap(currentSeed);
-  let desertRig: DesertSceneRig = buildDesertScene(scene, map);
+  let desertRig: DesertSceneRig = buildDesertScene(scene, map, renderer);
   let effects: DesertEffects = new DesertEffects(scene, desertRig.textures);
   const minimap = new Minimap(map);
   let physics: PhysicsWorld | null = null;
@@ -139,7 +155,7 @@ async function bootstrap() {
     while (scene.children.length > 0) scene.remove(scene.children[0]);
     currentSeed = seed;
     map = generateDesertMap(seed);
-    desertRig = buildDesertScene(scene, map);
+    desertRig = buildDesertScene(scene, map, renderer);
     effects = new DesertEffects(scene, desertRig.textures);
     minimap.setMap(map);
   };
@@ -360,6 +376,8 @@ async function bootstrap() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
+    bloomPass.resolution.set(window.innerWidth, window.innerHeight);
   };
   window.addEventListener('resize', onResize);
 
@@ -394,6 +412,10 @@ async function bootstrap() {
   let fpsFrames = 0;
   let displayFps = 60;
   let hudTimer = 0;
+  let camShake = 0;
+  let wasAirborne = false;
+  let bodyPitchOffset = 0;
+  let lastInput = input.getState();
   const sendInterval = 1 / NET_SEND_HZ;
 
   const animate = (now: number) => {
@@ -414,7 +436,8 @@ async function bootstrap() {
     if (isPlaying && physics && localVisual) {
       accumulator += frameDt;
       while (accumulator >= FIXED_DT) {
-        snapshot = physics.step(FIXED_DT, input.getState());
+        lastInput = input.getState();
+        snapshot = physics.step(FIXED_DT, lastInput);
         accumulator -= FIXED_DT;
       }
 
@@ -433,8 +456,23 @@ async function bootstrap() {
           rollQuat.setFromAxisAngle(xAxis, ws.rotation);
           wm.quaternion.copy(vehicleQuat).multiply(steerQuat).multiply(rollQuat);
         }
-        // Animate control arms & coil-over suspension struts in real time!
-        localVisual.updateSuspension(snapshot.wheels);
+        // Animate control arms, helical coil-over springs & contact AO shadow in real time!
+        const groundY = map.getHeight(snapshot.position.x, snapshot.position.z);
+        localVisual.updateSuspension(snapshot.wheels, groundY);
+
+        // Reactive LED brake lights + subtle squat/dive pitch feel
+        const isBraking = lastInput.brake > 0 || lastInput.handbrake;
+        localVisual.setBraking(isBraking);
+        const targetPitch = isBraking ? 0.045 : lastInput.throttle > 0 ? -0.028 : 0;
+        bodyPitchOffset += (targetPitch - bodyPitchOffset) * Math.min(1, 9 * frameDt);
+        localVisual.bodyGroup.rotation.x = bodyPitchOffset;
+
+        // Landing bump & high-speed desert shake
+        if (wasAirborne && !snapshot.isAirborne) {
+          camShake = Math.min(0.42, 0.28);
+        }
+        wasAirborne = snapshot.isAirborne;
+        camShake = Math.max(0, camShake - frameDt * 1.4);
 
         // Emit sunlit golden dust plumes & persistent tyre tracks behind grounded wheels
         const specNow = VEHICLE_SPECS[activeVehicleId];
@@ -481,6 +519,10 @@ async function bootstrap() {
         for (const rv of remoteVehicles.values()) rv.update(now);
 
         cameraRig.update(camera, frameDt, vehiclePos, vehicleQuat, vehicleVel, snapshot.speedKmh, (x, z) => map.getHeight(x, z), activeTuning);
+        if (camShake > 0.005) {
+          camera.position.x += (Math.random() - 0.5) * camShake;
+          camera.position.y += (Math.random() - 0.5) * camShake * 0.8;
+        }
         focusPos.copy(vehiclePos);
 
         hudTimer += frameDt;
@@ -527,7 +569,7 @@ async function bootstrap() {
     }
 
     desertRig.update(simTime, focusPos, frameDt);
-    renderer.render(scene, camera);
+    composer.render();
   };
 
   requestAnimationFrame(animate);

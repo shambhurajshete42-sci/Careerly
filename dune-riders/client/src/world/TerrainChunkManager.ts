@@ -62,9 +62,9 @@ export class TerrainChunkManager {
     this.material = new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: textures.sandGrain,
-      bumpMap: textures.sandBump,
-      bumpScale: 0.42,
-      roughness: 0.9,
+      normalMap: textures.sandNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughness: 0.88,
       metalness: 0.03,
       flatShading: false,
     });

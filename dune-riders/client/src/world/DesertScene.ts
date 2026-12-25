@@ -19,7 +19,7 @@ export interface DesertSceneRig {
   dispose(): void;
 }
 
-export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertSceneRig {
+export function buildDesertScene(scene: THREE.Scene, map: DesertMap, renderer?: THREE.WebGLRenderer): DesertSceneRig {
   const disposables: Array<{ dispose(): void }> = [];
   const textures = createDesertTextures();
 
@@ -117,6 +117,29 @@ export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertScen
   scene.add(sky);
   disposables.push(skyGeo, skyMat);
 
+  // Bake real PMREM Sunset Sky Environment Map so clearcoat car paint, chrome, glass & water reflect the sky!
+  if (renderer) {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const envScene = new THREE.Scene();
+    const envSkyGeo = new THREE.SphereGeometry(50, 24, 16);
+    const envSkyMat = skyMat.clone();
+    const envSky = new THREE.Mesh(envSkyGeo, envSkyMat);
+    envScene.add(envSky);
+    // Warm golden desert sand floor bounce inside the reflection probe
+    const bounceGeo = new THREE.CircleGeometry(48, 24);
+    bounceGeo.rotateX(-Math.PI / 2);
+    const bounceMat = new THREE.MeshBasicMaterial({ color: '#c48148' });
+    const bounce = new THREE.Mesh(bounceGeo, bounceMat);
+    bounce.position.y = -4;
+    envScene.add(bounce);
+
+    const envRT = pmrem.fromScene(envScene, 0.035);
+    scene.environment = envRT.texture;
+    disposables.push(envSkyGeo, envSkyMat, bounceGeo, bounceMat, envRT);
+    pmrem.dispose();
+  }
+
   // Balanced sunset lighting (warm key sun + cool lavender-blue sky bounce + warm sand ground bounce)
   const hemiLight = new THREE.HemisphereLight('#ffd1a3', '#6b4232', 1.25);
   scene.add(hemiLight);
@@ -150,17 +173,19 @@ export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertScen
   );
   scene.add(chunkManager.group);
 
-  // Reflective shimmering Oasis water with scrolling ripple bump map
+  // Reflective shimmering Oasis water with real scrolling tangent-space normal map!
   const waterGeo = new THREE.CircleGeometry(map.oasis.waterRadius + 4.5, 48);
   waterGeo.rotateX(-Math.PI / 2);
-  const waterMat = new THREE.MeshStandardMaterial({
-    color: '#259ca8',
-    emissive: '#0e3c4a',
-    emissiveIntensity: 0.25,
-    bumpMap: textures.waterBump,
-    bumpScale: 0.22,
-    roughness: 0.1,
-    metalness: 0.72,
+  const waterMat = new THREE.MeshPhysicalMaterial({
+    color: '#1b8ea0',
+    emissive: '#0c3a46',
+    emissiveIntensity: 0.22,
+    normalMap: textures.waterNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.06,
+    metalness: 0.82,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
     transparent: true,
     opacity: 0.88,
   });
@@ -216,8 +241,8 @@ export function buildDesertScene(scene: THREE.Scene, map: DesertMap): DesertScen
       chunkManager.update(dt, focusPos);
 
       // Animate scrolling water ripples
-      textures.waterBump.offset.x = (time * 0.025) % 1;
-      textures.waterBump.offset.y = (time * 0.018) % 1;
+      textures.waterNormal.offset.x = (time * 0.025) % 1;
+      textures.waterNormal.offset.y = (time * 0.018) % 1;
 
       const snap = 2.0;
       const fx = Math.round(focusPos.x / snap) * snap;
@@ -252,8 +277,8 @@ function createNaturalStoneArch(
 
   const archMat = new THREE.MeshStandardMaterial({
     color: '#9e5d40',
-    bumpMap: textures.rockBump,
-    bumpScale: 0.9,
+    normalMap: textures.rockNormal,
+    normalScale: new THREE.Vector2(1.4, 1.4),
     roughness: 0.92,
     metalness: 0.02,
   });
@@ -418,10 +443,10 @@ function createRampMesh(ramp: RampDef, textures: DesertTextures, disposables: Ar
   const color = ramp.material === 'steel' ? '#475569' : ramp.material === 'wood' ? '#8c552b' : '#945338';
   const mainMat = new THREE.MeshStandardMaterial({
     color,
-    bumpMap: ramp.material === 'rock' ? textures.rockBump : undefined,
-    bumpScale: 0.35,
-    roughness: ramp.material === 'steel' ? 0.5 : 0.88,
-    metalness: ramp.material === 'steel' ? 0.48 : 0.04,
+    normalMap: ramp.material === 'rock' ? textures.rockNormal : undefined,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: ramp.material === 'steel' ? 0.42 : 0.88,
+    metalness: ramp.material === 'steel' ? 0.62 : 0.04,
   });
   const wedge = new THREE.Mesh(wedgeGeo, mainMat);
   wedge.castShadow = true;
@@ -454,8 +479,8 @@ function createRampMesh(ramp: RampDef, textures: DesertTextures, disposables: Ar
 
 function createVillageBuildings(buildings: BuildingDef[], textures: DesertTextures, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
-  const adobeLight = new THREE.MeshStandardMaterial({ color: '#cf9f70', bumpMap: textures.rockBump, bumpScale: 0.28, roughness: 0.94 });
-  const adobeWarm = new THREE.MeshStandardMaterial({ color: '#b88458', bumpMap: textures.rockBump, bumpScale: 0.3, roughness: 0.95 });
+  const adobeLight = new THREE.MeshStandardMaterial({ color: '#cf9f70', normalMap: textures.rockNormal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.94 });
+  const adobeWarm = new THREE.MeshStandardMaterial({ color: '#b88458', normalMap: textures.rockNormal, normalScale: new THREE.Vector2(0.65, 0.65), roughness: 0.95 });
   const trimWood = new THREE.MeshStandardMaterial({ color: '#6b4226', roughness: 0.9 });
   const awningMat = new THREE.MeshStandardMaterial({ color: '#a84136', roughness: 0.85, side: THREE.DoubleSide });
   const doorMat = new THREE.MeshStandardMaterial({ color: '#3b2416', roughness: 0.95 });
@@ -512,9 +537,9 @@ function createVillageBuildings(buildings: BuildingDef[], textures: DesertTextur
 function createRocksGroup(rocks: RockDef[], textures: DesertTextures, disposables: Array<{ dispose(): void }>): THREE.Group {
   const group = new THREE.Group();
   const mats = [
-    new THREE.MeshStandardMaterial({ color: '#9c5238', bumpMap: textures.rockBump, bumpScale: 0.55, roughness: 0.92 }),
-    new THREE.MeshStandardMaterial({ color: '#7a3f2d', bumpMap: textures.rockBump, bumpScale: 0.65, roughness: 0.95 }),
-    new THREE.MeshStandardMaterial({ color: '#b36643', bumpMap: textures.rockBump, bumpScale: 0.5, roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ color: '#9c5238', normalMap: textures.rockNormal, normalScale: new THREE.Vector2(1.2, 1.2), roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ color: '#7a3f2d', normalMap: textures.rockNormal, normalScale: new THREE.Vector2(1.3, 1.3), roughness: 0.95 }),
+    new THREE.MeshStandardMaterial({ color: '#b36643', normalMap: textures.rockNormal, normalScale: new THREE.Vector2(1.1, 1.1), roughness: 0.9 }),
   ];
   const rockGeos = [
     new THREE.DodecahedronGeometry(1, 1),
@@ -588,8 +613,8 @@ function createDistantMesas(seed: number, textures: DesertTextures, disposables:
   const group = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({
     color: '#9c563f',
-    bumpMap: textures.rockBump,
-    bumpScale: 0.7,
+    normalMap: textures.rockNormal,
+    normalScale: new THREE.Vector2(1.1, 1.1),
     roughness: 0.96,
   });
   const geo = new THREE.CylinderGeometry(24, 62, 1, 10);

@@ -89,19 +89,19 @@ export interface BuggyTuning {
  * Edit these defaults after dialing in values with the in-game tuning panel (press T).
  */
 export const DEFAULT_BUGGY_TUNING: BuggyTuning = {
-  // 1. Speed & Drive (raised top speed ~23% and punchier acceleration)
+  // 1. Speed & Drive (Stage 1: ~15% lower top speed, softer progressive acceleration)
   mass: 620,
-  engineForce: 4950,
-  reverseForce: 2800,
-  maxSpeedKmh: 158,
-  powerTaperStart: 0.88,
-  coastingBrake: 6,
+  engineForce: 4350,
+  reverseForce: 2350,
+  maxSpeedKmh: 134,
+  powerTaperStart: 0.8,
+  coastingBrake: 7,
   linearDamping: 0.06,
 
-  // 2. Steering (responsive low-speed, calm high-speed, brisk return-to-center)
+  // 2. Steering (responsive low-speed, calm high-speed matched to new 134 km/h top speed)
   maxSteerAngle: 0.62,
   highSpeedSteerFactor: 0.38,
-  steerSpeedRefKmh: 140,
+  steerSpeedRefKmh: 120,
   steerInRate: 8.2,
   steerReturnRate: 12.8,
 
@@ -153,8 +153,8 @@ export const DEFAULT_BUGGY_TUNING: BuggyTuning = {
   chaseForwardStiffness: 4.8,
   driftLookFactor: 0.35,
   baseFov: 64,
-  maxFovBoost: 15,
-  speedFovRefKmh: 150,
+  maxFovBoost: 13,
+  speedFovRefKmh: 130,
   terrainClearance: 2.0,
 };
 

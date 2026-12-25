@@ -1,5 +1,10 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import {
+  DEFAULT_BUGGY_TUNING,
+  cloneBuggyTuning,
+  type BuggyTuning,
+} from '@shared/buggyTuning';
+import {
   GRID_SEGMENTS,
   GRID_VERTS,
   WORLD_SIZE,
@@ -21,6 +26,7 @@ export interface WheelWorldState {
 export interface VehicleStateSnapshot {
   position: { x: number; y: number; z: number };
   quaternion: { x: number; y: number; z: number; w: number };
+  velocity: { x: number; y: number; z: number };
   speedMs: number;
   speedKmh: number;
   surface: SurfaceType;
@@ -28,6 +34,40 @@ export interface VehicleStateSnapshot {
   wheels: WheelWorldState[];
   isHandbraking: boolean;
   isReversing: boolean;
+  isAirborne: boolean;
+  airTime: number;
+  steerAngle: number;
+  slipAngleDeg: number;
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function rotateVecByQuat(
+  v: { x: number; y: number; z: number },
+  q: { x: number; y: number; z: number; w: number }
+): { x: number; y: number; z: number } {
+  const ix = q.w * v.x + q.y * v.z - q.z * v.y;
+  const iy = q.w * v.y + q.z * v.x - q.x * v.z;
+  const iz = q.w * v.z + q.x * v.y - q.y * v.x;
+  const iw = -q.x * v.x - q.y * v.y - q.z * v.z;
+  return {
+    x: ix * q.w + iw * -q.x + iy * -q.z - iz * -q.y,
+    y: iy * q.w + iw * -q.y + iz * -q.x - ix * -q.z,
+    z: iz * q.w + iw * -q.z + ix * -q.y - iy * -q.x,
+  };
+}
+
+function rotateVecByInvQuat(
+  v: { x: number; y: number; z: number },
+  q: { x: number; y: number; z: number; w: number }
+): { x: number; y: number; z: number } {
+  return rotateVecByQuat(v, { x: -q.x, y: -q.y, z: -q.z, w: q.w });
 }
 
 export class PhysicsWorld {
@@ -37,12 +77,22 @@ export class PhysicsWorld {
   private chassisCollider!: RAPIER.Collider;
   private controller!: RAPIER.DynamicRayCastVehicleController;
   private spec: VehicleSpec;
+  private tuning: BuggyTuning;
   private map: DesertMap;
   private currentSteer = 0;
+  private airborneTime = 0;
+  private wasHandbraking = false;
+  private recoveryTimer = 0;
+  private prevGrounded = 4;
 
-  constructor(map: DesertMap, spec: VehicleSpec) {
+  constructor(map: DesertMap, spec: VehicleSpec, initialTuning: BuggyTuning = DEFAULT_BUGGY_TUNING) {
     this.map = map;
     this.spec = spec;
+    this.tuning = cloneBuggyTuning(initialTuning);
+  }
+
+  getTuning(): BuggyTuning {
+    return this.tuning;
   }
 
   async init(): Promise<void> {
@@ -69,7 +119,7 @@ export class PhysicsWorld {
       { x: WORLD_SIZE, y: 1, z: WORLD_SIZE }
     )
       .setFriction(0.95)
-      .setRestitution(0.05);
+      .setRestitution(0.04);
     this.world.createCollider(hfDesc, terrainBody);
 
     // 2. Exact convex-hull wedge colliders for every stunt ramp
@@ -77,14 +127,14 @@ export class PhysicsWorld {
       this.addRampCollider(ramp);
     }
 
-    // 3. Static cylinder/ball colliders for canyon rocks & boulders
+    // 3. Static cylinder colliders for canyon rocks & boulders
     for (const rock of this.map.rocks) {
       const rockBody = this.world.createRigidBody(
         RAPIER.RigidBodyDesc.fixed().setTranslation(rock.x, rock.y + rock.height * 0.32, rock.z)
       );
       const col = RAPIER.ColliderDesc.cylinder(rock.height * 0.45, rock.radius * 0.8)
         .setFriction(0.85)
-        .setRestitution(0.1);
+        .setRestitution(0.08);
       this.world.createCollider(col, rockBody);
     }
 
@@ -97,7 +147,7 @@ export class PhysicsWorld {
       this.world.createCollider(col, palmBody);
     }
 
-    // 5. Verify heightfield axis alignment with a test raycast
+    // 5. Verify heightfield axis alignment
     this.world.step();
     this.verifyHeightfieldAlignment();
 
@@ -133,7 +183,6 @@ export class PhysicsWorld {
     const hl = ramp.length / 2;
     const h = ramp.height;
 
-    // Wedge matches Three.js ExtrudeGeometry: climbs from z = -hl (y=0) to z = +hl (y=h)
     const verts = new Float32Array([
       -hw, 0, -hl,
       hw, 0, -hl,
@@ -153,13 +202,13 @@ export class PhysicsWorld {
         .setTranslation(ramp.position.x, ramp.position.y, ramp.position.z)
         .setRotation({ x: 0, y: qy, z: 0, w: qw })
     );
-    hull.setFriction(1.1).setRestitution(0.05);
+    hull.setFriction(1.15).setRestitution(0.02);
     this.world.createCollider(hull, body);
   }
 
   private createVehicle(): void {
     const { spawn } = this.map;
-    const { chassisHalfExtents, mass } = this.spec;
+    const { chassisHalfExtents } = this.spec;
 
     const qy = Math.sin(spawn.yaw / 2);
     const qw = Math.cos(spawn.yaw / 2);
@@ -168,14 +217,10 @@ export class PhysicsWorld {
       this.rapier.RigidBodyDesc.dynamic()
         .setTranslation(spawn.x, spawn.y, spawn.z)
         .setRotation({ x: 0, y: qy, z: 0, w: qw })
-        .setLinearDamping(0.12)
-        .setAngularDamping(0.55)
+        .setLinearDamping(this.tuning.linearDamping)
+        .setAngularDamping(this.tuning.angularDamping)
         .setCanSleep(false)
     );
-
-    const volume =
-      chassisHalfExtents.x * 2 * chassisHalfExtents.y * 2 * chassisHalfExtents.z * 2;
-    const density = mass / volume;
 
     this.chassisCollider = this.world.createCollider(
       this.rapier.ColliderDesc.cuboid(
@@ -183,9 +228,8 @@ export class PhysicsWorld {
         chassisHalfExtents.y,
         chassisHalfExtents.z
       )
-        .setDensity(density)
-        .setFriction(0.6)
-        .setRestitution(0.1),
+        .setFriction(0.55)
+        .setRestitution(0.05),
       this.chassisBody
     );
 
@@ -193,22 +237,52 @@ export class PhysicsWorld {
     this.controller.indexUpAxis = 1;
     this.controller.setIndexForwardAxis = 2;
 
-    for (let i = 0; i < this.spec.wheels.length; i++) {
-      const w = this.spec.wheels[i];
+    for (const w of this.spec.wheels) {
       this.controller.addWheel(
         w.offset,
-        { x: 0, y: -1, z: 0 }, // suspension direction down
-        { x: -1, y: 0, z: 0 }, // axle along -X so forward +Z spins positively
-        this.spec.suspensionRestLength,
+        { x: 0, y: -1, z: 0 },
+        { x: -1, y: 0, z: 0 },
+        this.tuning.suspensionRestLength,
         w.radius
       );
-      this.controller.setWheelSuspensionStiffness(i, this.spec.suspensionStiffness);
-      this.controller.setWheelSuspensionCompression(i, this.spec.suspensionCompression);
-      this.controller.setWheelSuspensionRelaxation(i, this.spec.suspensionRelaxation);
-      this.controller.setWheelMaxSuspensionTravel(i, this.spec.maxSuspensionTravel);
-      this.controller.setWheelMaxSuspensionForce(i, this.spec.maxSuspensionForce);
-      this.controller.setWheelFrictionSlip(i, this.spec.frictionSlip);
-      this.controller.setWheelSideFrictionStiffness(i, 1.0);
+    }
+
+    this.applyTuning(this.tuning);
+  }
+
+  /** Apply tuning changes immediately without recreating the vehicle or resetting position. */
+  applyTuning(nextTuning: BuggyTuning): void {
+    this.tuning = cloneBuggyTuning(nextTuning);
+    if (!this.chassisBody || !this.chassisCollider || !this.controller) return;
+
+    const { chassisHalfExtents } = this.spec;
+    const w = chassisHalfExtents.x * 2;
+    const h = chassisHalfExtents.y * 2;
+    const l = chassisHalfExtents.z * 2;
+    const m = Math.max(100, this.tuning.mass);
+
+    // Cuboid principal angular inertia with slightly lowered local center-of-mass
+    const ix = (m * (h * h + l * l)) / 12;
+    const iy = (m * (w * w + l * l)) / 12;
+    const iz = (m * (w * w + h * h)) / 12;
+
+    this.chassisCollider.setMassProperties(
+      m,
+      { x: 0, y: this.tuning.comOffsetY, z: 0 },
+      { x: ix, y: iy, z: iz },
+      { x: 0, y: 0, z: 0, w: 1 }
+    );
+    this.chassisBody.setLinearDamping(this.tuning.linearDamping);
+    this.chassisBody.setAngularDamping(this.tuning.angularDamping);
+
+    for (let i = 0; i < this.spec.wheels.length; i++) {
+      this.controller.setWheelSuspensionRestLength(i, this.tuning.suspensionRestLength);
+      this.controller.setWheelSuspensionStiffness(i, this.tuning.suspensionStiffness);
+      this.controller.setWheelSuspensionCompression(i, this.tuning.suspensionCompression);
+      this.controller.setWheelSuspensionRelaxation(i, this.tuning.suspensionRelaxation);
+      this.controller.setWheelMaxSuspensionTravel(i, this.tuning.maxSuspensionTravel);
+      this.controller.setWheelMaxSuspensionForce(i, this.tuning.maxSuspensionForce);
+      this.controller.setWheelSideFrictionStiffness(i, this.tuning.sideFrictionStiffness);
     }
   }
 
@@ -217,7 +291,6 @@ export class PhysicsWorld {
     const rot = this.chassisBody.rotation();
 
     if (keepPosition) {
-      // Extract current heading yaw so reset preserves direction
       const siny = 2 * (rot.w * rot.y + rot.x * rot.z);
       const cosy = 1 - 2 * (rot.y * rot.y + rot.z * rot.z);
       const yaw = Math.atan2(siny, cosy);
@@ -233,6 +306,9 @@ export class PhysicsWorld {
     this.chassisBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.chassisBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
     this.currentSteer = 0;
+    this.airborneTime = 0;
+    this.recoveryTimer = 0;
+    this.wasHandbraking = false;
   }
 
   step(dt: number, input: InputState): VehicleStateSnapshot {
@@ -240,49 +316,71 @@ export class PhysicsWorld {
       this.resetVehicle(true);
     }
 
+    const t = this.tuning;
     const pos = this.chassisBody.translation();
+    const rot = this.chassisBody.rotation();
+    const angVel = this.chassisBody.angvel();
+
     const surface = this.map.getSurface(pos.x, pos.z);
+    const surfaceCfg = t.surfaces[surface];
+
     const speedMs = this.controller.currentVehicleSpeed();
     const speedKmh = speedMs * 3.6;
+    const absKmh = Math.abs(speedKmh);
 
-    // Smooth steering response (slightly reduced at top speed for stability)
-    const speedSteerScale = 1 - Math.min(0.45, Math.abs(speedKmh) / 170);
-    const targetSteer = input.steer * this.spec.maxSteerAngle * speedSteerScale;
-    const steerRate = Math.abs(targetSteer) > Math.abs(this.currentSteer) ? 6.5 : 9.0;
+    // 1. Speed-sensitive steering (responsive at low speed, calm at high speed)
+    const speedRatio = clamp01(absKmh / Math.max(30, t.steerSpeedRefKmh));
+    const smoothSpeed = speedRatio * speedRatio * (3 - 2 * speedRatio);
+    const speedSteerScale = lerp(1.0, t.highSpeedSteerFactor, smoothSpeed) * surfaceCfg.steerScale;
+    const targetSteer = input.steer * t.maxSteerAngle * speedSteerScale;
+
+    const isReturningOrReversing =
+      Math.abs(targetSteer) < Math.abs(this.currentSteer) ||
+      Math.sign(targetSteer) !== Math.sign(this.currentSteer);
+    const steerRate = isReturningOrReversing ? t.steerReturnRate : t.steerInRate;
     this.currentSteer += (targetSteer - this.currentSteer) * Math.min(1, steerRate * dt);
 
-    // Surface multipliers (sand slows down & slides slightly; oasis mud slows slightly more)
-    const surfaceGrip =
-      surface === 'packed' ? 1.05 : surface === 'rock' ? 0.96 : surface === 'oasis' ? 0.72 : 0.84;
-    const surfaceSpeedCap =
-      surface === 'packed' ? 1.0 : surface === 'rock' ? 0.95 : surface === 'oasis' ? 0.76 : 0.9;
-
-    const effectiveMaxKmh = this.spec.maxSpeedKmh * surfaceSpeedCap;
-
-    // Engine / brake / reverse logic
+    // 2. Engine, front-biased braking, reverse & controllable handbrake drift
+    const effectiveMaxKmh = t.maxSpeedKmh * surfaceCfg.speedCap;
     let engineForce = 0;
-    let brakeForce = 0;
+    let frontBrake = 0;
+    let rearBrake = 0;
     let isReversing = false;
 
     if (input.throttle > 0) {
       if (speedKmh < -2.0) {
-        brakeForce = this.spec.brakeForce;
+        frontBrake = t.brakeForce * t.brakeFrontBias;
+        rearBrake = t.brakeForce * (1 - t.brakeFrontBias);
       } else if (speedKmh < effectiveMaxKmh) {
-        const taper = 1 - Math.max(0, (speedKmh - effectiveMaxKmh * 0.78) / (effectiveMaxKmh * 0.25));
-        engineForce = this.spec.engineForce * input.throttle * Math.max(0.15, taper);
+        const taperStart = Math.min(0.98, Math.max(0.5, t.powerTaperStart));
+        const taper =
+          speedKmh < effectiveMaxKmh * taperStart
+            ? 1.0
+            : 1 - (speedKmh - effectiveMaxKmh * taperStart) / (effectiveMaxKmh * (1 - taperStart));
+        engineForce = t.engineForce * input.throttle * Math.max(0.18, taper);
       }
     } else if (input.brake > 0) {
       if (speedKmh > 2.5) {
-        brakeForce = this.spec.brakeForce * input.brake;
+        frontBrake = t.brakeForce * input.brake * t.brakeFrontBias;
+        rearBrake = t.brakeForce * input.brake * (1 - t.brakeFrontBias);
       } else {
         isReversing = true;
-        if (speedKmh > -34) {
-          engineForce = -this.spec.reverseForce * input.brake;
+        if (speedKmh > -38) {
+          engineForce = -t.reverseForce * input.brake;
         }
       }
     } else {
-      // Gentle rolling resistance when coasting
-      brakeForce = 8;
+      frontBrake = t.coastingBrake * 0.55;
+      rearBrake = t.coastingBrake * 0.45;
+    }
+
+    // Track handbrake release for smooth slide recovery
+    if (this.wasHandbraking && !input.handbrake) {
+      this.recoveryTimer = 0.65;
+    }
+    this.wasHandbraking = input.handbrake;
+    if (this.recoveryTimer > 0) {
+      this.recoveryTimer = Math.max(0, this.recoveryTimer - dt);
     }
 
     const drivenCount = this.spec.wheels.filter((w) => w.isDriven).length || 1;
@@ -292,13 +390,19 @@ export class PhysicsWorld {
       const w = this.spec.wheels[i];
       this.controller.setWheelEngineForce(i, w.isDriven ? perWheelForce : 0);
 
-      let wheelBrake = brakeForce;
-      let slip = this.spec.frictionSlip * surfaceGrip;
+      let wheelBrake = w.isFront ? frontBrake : rearBrake;
+      let slip = t.frictionSlip * surfaceCfg.grip;
 
       if (input.handbrake && !w.isFront) {
-        wheelBrake = this.spec.handbrakeForce;
-        slip *= 0.48; // allow fun desert power-slides
+        wheelBrake = Math.max(wheelBrake, t.handbrakeForce);
+        slip *= t.handbrakeRearSlip;
       }
+
+      // Slightly higher front bite during normal braking keeps the car dead straight
+      if (!input.handbrake && input.brake > 0 && speedKmh > 6) {
+        slip *= w.isFront ? 1.06 : 1.12;
+      }
+
       this.controller.setWheelBrake(i, wheelBrake);
       this.controller.setWheelFrictionSlip(i, slip);
 
@@ -307,44 +411,144 @@ export class PhysicsWorld {
       }
     }
 
-    // Apply subtle loose-sand linear drag for tactile surface feel
-    const vel = this.chassisBody.linvel();
-    const extraDrag = surface === 'sand' ? this.spec.sandDrag : surface === 'oasis' ? this.spec.sandDrag * 1.45 : 0.04;
-    const dragFactor = Math.max(0, 1 - extraDrag * dt);
-    this.chassisBody.setLinvel(
-      { x: vel.x * dragFactor, y: vel.y, z: vel.z * dragFactor },
-      true
-    );
+    // Count currently grounded wheels before applying frame impulses
+    let groundedBefore = 0;
+    for (let i = 0; i < this.spec.wheels.length; i++) {
+      if (this.controller.wheelIsInContact(i)) groundedBefore++;
+    }
 
-    // Exclude chassis collider from wheel raycasts
+    const localForward = rotateVecByQuat({ x: 0, y: 0, z: 1 }, rot);
+    const localUp = rotateVecByQuat({ x: 0, y: 1, z: 0 }, rot);
+    const localRight = rotateVecByQuat({ x: -1, y: 0, z: 0 }, rot);
+
+    // 3. Anti-roll bars (front & rear axles) to lean nicely without flipping
+    const applyAntiRoll = (idxL: number, idxR: number, stiffness: number) => {
+      const contactL = this.controller.wheelIsInContact(idxL);
+      const contactR = this.controller.wheelIsInContact(idxR);
+      if (!contactL && !contactR) return;
+      const rest = t.suspensionRestLength || 0.7;
+      const lenL = contactL ? (this.controller.wheelSuspensionLength(idxL) ?? rest) : rest;
+      const lenR = contactR ? (this.controller.wheelSuspensionLength(idxR) ?? rest) : rest;
+      const compL = clamp01((rest - lenL) / rest);
+      const compR = clamp01((rest - lenR) / rest);
+      const diff = compL - compR;
+      // Positive torque around +Z (forward) pushes left (+X) upward toward +Y
+      const torqueMag = diff * stiffness * dt;
+      this.chassisBody.applyTorqueImpulse(
+        {
+          x: localForward.x * torqueMag,
+          y: localForward.y * torqueMag,
+          z: localForward.z * torqueMag,
+        },
+        true
+      );
+    };
+
+    if (groundedBefore > 0) {
+      applyAntiRoll(0, 1, t.antiRollFront);
+      applyAntiRoll(2, 3, t.antiRollRear);
+    }
+
+    // 4. Handbrake drift assist & smooth recovery yaw damping
+    if (groundedBefore >= 2) {
+      if (input.handbrake && Math.abs(input.steer) > 0.05 && absKmh > 16) {
+        const assist = input.steer * t.handbrakeYawAssist * dt * clamp01(absKmh / 45);
+        this.chassisBody.applyTorqueImpulse(
+          { x: localUp.x * assist, y: localUp.y * assist, z: localUp.z * assist },
+          true
+        );
+      } else if (this.recoveryTimer > 0) {
+        const damp = Math.max(0, 1 - t.recoveryYawDamping * (this.recoveryTimer / 0.65) * dt);
+        this.chassisBody.setAngvel(
+          { x: angVel.x, y: angVel.y * damp, z: angVel.z },
+          true
+        );
+      }
+    }
+
+    // 5. Airborne attitude stabilization & slight player air control
+    if (groundedBefore === 0) {
+      this.airborneTime += dt;
+      this.chassisBody.setAngularDamping(t.airAngularDamping);
+
+      // Gentle righting torque toward world up so jumps stay level
+      const crossX = localUp.y * 0 - localUp.z * 1;
+      const crossY = localUp.z * 0 - localUp.x * 0;
+      const crossZ = localUp.x * 1 - localUp.y * 0;
+      const rScale = t.airRightingTorque * dt;
+      this.chassisBody.applyTorqueImpulse(
+        { x: crossX * rScale, y: crossY * rScale, z: crossZ * rScale },
+        true
+      );
+
+      // Slight air control (W/S pitch, A/D gentle yaw trim)
+      const pitchInput = input.throttle - input.brake;
+      if (Math.abs(pitchInput) > 0.01) {
+        const pMag = pitchInput * t.airPitchControl * dt;
+        // Local right is -X; positive rotation around -X pitches nose DOWN
+        this.chassisBody.applyTorqueImpulse(
+          { x: localRight.x * pMag, y: localRight.y * pMag, z: localRight.z * pMag },
+          true
+        );
+      }
+      if (Math.abs(input.steer) > 0.01) {
+        const yMag = input.steer * t.airYawControl * dt;
+        this.chassisBody.applyTorqueImpulse(
+          { x: 0, y: yMag, z: 0 },
+          true
+        );
+      }
+    } else {
+      // Soften impact rebound when landing from a jump
+      if (this.prevGrounded === 0 && this.airborneTime > 0.14) {
+        const localAng = rotateVecByInvQuat(this.chassisBody.angvel(), rot);
+        const damp = t.landingReboundDamping;
+        const softened = rotateVecByQuat(
+          { x: localAng.x * damp, y: localAng.y * 0.72, z: localAng.z * damp },
+          rot
+        );
+        this.chassisBody.setAngvel(softened, true);
+      }
+      this.airborneTime = 0;
+      this.chassisBody.setAngularDamping(t.angularDamping);
+    }
+
+    // 6. Surface-specific horizontal drag (keeps sand nimble while feeling distinct)
+    if (groundedBefore > 0) {
+      const curVel = this.chassisBody.linvel();
+      const dragFactor = Math.max(0, 1 - surfaceCfg.drag * dt);
+      this.chassisBody.setLinvel(
+        { x: curVel.x * dragFactor, y: curVel.y, z: curVel.z * dragFactor },
+        true
+      );
+    }
+
+    // 7. Update raycast vehicle controller & step physics world
     const selfHandle = this.chassisCollider.handle;
     this.controller.updateVehicle(dt, undefined, undefined, (col) => col.handle !== selfHandle);
-
     this.world.step();
 
-    // Read updated chassis and wheel transforms
+    // 8. Read updated state & compute wheel world transforms
     const nextPos = this.chassisBody.translation();
     const nextRot = this.chassisBody.rotation();
+    const nextVel = this.chassisBody.linvel();
 
     let groundedWheels = 0;
     const wheels: WheelWorldState[] = [];
+    const upVec = rotateVecByQuat({ x: 0, y: 1, z: 0 }, nextRot);
+
     for (let i = 0; i < this.spec.wheels.length; i++) {
       const inContact = this.controller.wheelIsInContact(i);
       if (inContact) groundedWheels++;
-      const hardPoint = this.controller.wheelHardPoint(i) ?? { x: nextPos.x, y: nextPos.y, z: nextPos.z };
-      const suspLen = this.controller.wheelSuspensionLength(i) ?? this.spec.suspensionRestLength;
+      const hardPoint = this.controller.wheelHardPoint(i) ?? nextPos;
+      const suspLen = this.controller.wheelSuspensionLength(i) ?? t.suspensionRestLength;
       const steering = this.controller.wheelSteering(i) ?? 0;
       const rotation = this.controller.wheelRotation(i) ?? 0;
 
-      // Project wheel center along chassis local -Y by suspension length
-      const upX = 2 * (nextRot.x * nextRot.y - nextRot.w * nextRot.z);
-      const upY = 1 - 2 * (nextRot.x * nextRot.x + nextRot.z * nextRot.z);
-      const upZ = 2 * (nextRot.y * nextRot.z + nextRot.w * nextRot.x);
-
       wheels.push({
-        x: hardPoint.x - upX * suspLen,
-        y: hardPoint.y - upY * suspLen,
-        z: hardPoint.z - upZ * suspLen,
+        x: hardPoint.x - upVec.x * suspLen,
+        y: hardPoint.y - upVec.y * suspLen,
+        z: hardPoint.z - upVec.z * suspLen,
         steering,
         rotation,
         suspensionLength: suspLen,
@@ -352,16 +556,30 @@ export class PhysicsWorld {
       });
     }
 
+    this.prevGrounded = groundedWheels;
+
+    // Compute slip angle (degrees) for telemetry & drift feel
+    const nextLocalVel = rotateVecByInvQuat(nextVel, nextRot);
+    const slipAngleDeg =
+      Math.hypot(nextLocalVel.x, nextLocalVel.z) > 2.5
+        ? Math.round((Math.atan2(nextLocalVel.x, Math.abs(nextLocalVel.z) + 0.5) * 180) / Math.PI)
+        : 0;
+
     return {
       position: { x: nextPos.x, y: nextPos.y, z: nextPos.z },
       quaternion: { x: nextRot.x, y: nextRot.y, z: nextRot.z, w: nextRot.w },
-      speedMs,
-      speedKmh: Math.round(Math.abs(speedKmh)),
+      velocity: { x: nextVel.x, y: nextVel.y, z: nextVel.z },
+      speedMs: this.controller.currentVehicleSpeed(),
+      speedKmh: Math.round(Math.abs(this.controller.currentVehicleSpeed() * 3.6)),
       surface,
       groundedWheels,
       wheels,
       isHandbraking: input.handbrake,
       isReversing,
+      isAirborne: groundedWheels === 0,
+      airTime: this.airborneTime,
+      steerAngle: this.currentSteer,
+      slipAngleDeg,
     };
   }
 

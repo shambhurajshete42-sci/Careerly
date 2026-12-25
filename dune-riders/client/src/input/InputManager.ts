@@ -4,15 +4,25 @@ export class InputManager {
   private keys = new Set<string>();
   private resetRequested = false;
   private onCameraCycle: () => void;
+  private onTuningToggle: () => void;
 
-  constructor(onCameraCycle: () => void) {
+  constructor(onCameraCycle: () => void, onTuningToggle: () => void) {
     this.onCameraCycle = onCameraCycle;
+    this.onTuningToggle = onTuningToggle;
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
   }
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (e.code === 'KeyT' && (target as HTMLInputElement).type === 'range') {
+        this.onTuningToggle();
+      }
+      return;
+    }
+
     if (
       e.code === 'ArrowUp' ||
       e.code === 'ArrowDown' ||
@@ -28,6 +38,8 @@ export class InputManager {
         this.resetRequested = true;
       } else if (e.code === 'KeyC') {
         this.onCameraCycle();
+      } else if (e.code === 'KeyT') {
+        this.onTuningToggle();
       }
     }
     this.keys.add(e.code);

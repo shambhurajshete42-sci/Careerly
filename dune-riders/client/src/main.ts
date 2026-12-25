@@ -1,9 +1,11 @@
 import * as THREE from 'three';
+import { DEFAULT_BUGGY_TUNING, cloneBuggyTuning, type BuggyTuning } from '@shared/buggyTuning';
 import { DEFAULT_SEED, generateDesertMap } from '@shared/terrain';
 import { VEHICLE_SPECS } from '@shared/vehicles';
 import { CameraRig } from './camera/CameraRig';
 import { InputManager } from './input/InputManager';
 import { PhysicsWorld } from './physics/PhysicsWorld';
+import { TuningPanel } from './ui/TuningPanel';
 import { createVehicleVisual } from './vehicles/VehicleMesh';
 import { buildDesertScene } from './world/DesertScene';
 
@@ -22,7 +24,8 @@ async function bootstrap() {
 
   const spec = VEHICLE_SPECS.buggy;
   const seed = DEFAULT_SEED;
-  vehicleLabelEl.textContent = `Phase 1 · ${spec.name} · Seed ${seed}`;
+  let activeTuning: BuggyTuning = cloneBuggyTuning(DEFAULT_BUGGY_TUNING);
+  vehicleLabelEl.textContent = `Phase 2 · ${spec.name} · Seed ${seed}`;
 
   // Renderer
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -36,14 +39,19 @@ async function bootstrap() {
 
   // Scene & camera
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(64, window.innerWidth / window.innerHeight, 0.3, 900);
+  const camera = new THREE.PerspectiveCamera(
+    activeTuning.baseFov,
+    window.innerWidth / window.innerHeight,
+    0.3,
+    900
+  );
 
   loadingStatusEl.textContent = 'Generating desert dunes, canyon & oasis...';
   const map = generateDesertMap(seed);
   const desertRig = buildDesertScene(scene, map);
 
   loadingStatusEl.textContent = 'Initializing Rapier3D physics engine...';
-  const physics = new PhysicsWorld(map, spec);
+  const physics = new PhysicsWorld(map, spec, activeTuning);
   await physics.init();
 
   // Vehicle visual (wheels live in world space so suspension & steering stay exact)
@@ -53,22 +61,34 @@ async function bootstrap() {
     scene.add(wheelMesh);
   }
 
+  // Live on-screen Tuning Panel (toggle with T)
+  const tuningPanel = new TuningPanel(activeTuning, (next) => {
+    activeTuning = next;
+    physics.applyTuning(activeTuning);
+  });
+
   // Camera & input
   const cameraRig = new CameraRig();
-  const input = new InputManager(() => {
-    camLabelEl.textContent = cameraRig.cycle();
-  });
+  const input = new InputManager(
+    () => {
+      camLabelEl.textContent = cameraRig.cycle();
+    },
+    () => {
+      tuningPanel.toggle();
+    }
+  );
 
   // Prime first physics state & snap camera
   let snapshot = physics.step(FIXED_DT, input.getState());
   const vehiclePos = new THREE.Vector3(snapshot.position.x, snapshot.position.y, snapshot.position.z);
+  const vehicleVel = new THREE.Vector3(snapshot.velocity.x, snapshot.velocity.y, snapshot.velocity.z);
   const vehicleQuat = new THREE.Quaternion(
     snapshot.quaternion.x,
     snapshot.quaternion.y,
     snapshot.quaternion.z,
     snapshot.quaternion.w
   );
-  cameraRig.snapTo(vehiclePos, vehicleQuat);
+  cameraRig.snapTo(vehiclePos, vehicleQuat, activeTuning);
 
   // Resize handler
   const onResize = () => {
@@ -78,7 +98,7 @@ async function bootstrap() {
   };
   window.addEventListener('resize', onResize);
 
-  // Reusable math temporaries (zero GC churn at 60 FPS)
+  // Reusable math temporaries
   const steerQuat = new THREE.Quaternion();
   const rollQuat = new THREE.Quaternion();
   const yAxis = new THREE.Vector3(0, 1, 0);
@@ -88,9 +108,11 @@ async function bootstrap() {
   loadingEl.classList.add('hidden');
   setTimeout(() => loadingEl.remove(), 400);
 
-  // Expose lightweight debug hook for automated inspection
+  // Debug hook for inspection
   (window as unknown as Record<string, unknown>).__DUNE_RIDERS__ = {
     getState: () => snapshot,
+    getTuning: () => activeTuning,
+    toggleTuning: (open?: boolean) => tuningPanel.toggle(open),
     setCamera: () => cameraRig.cycle(),
     reset: () => physics.resetVehicle(false),
     seed,
@@ -127,6 +149,7 @@ async function bootstrap() {
 
     // Apply chassis transform
     vehiclePos.set(snapshot.position.x, snapshot.position.y, snapshot.position.z);
+    vehicleVel.set(snapshot.velocity.x, snapshot.velocity.y, snapshot.velocity.z);
     vehicleQuat.set(
       snapshot.quaternion.x,
       snapshot.quaternion.y,
@@ -136,7 +159,7 @@ async function bootstrap() {
     vehicleVisual.root.position.copy(vehiclePos);
     vehicleVisual.root.quaternion.copy(vehicleQuat);
 
-    // Apply wheel transforms (chassis quat * steer yaw * spin pitch)
+    // Apply wheel transforms
     for (let i = 0; i < snapshot.wheels.length; i++) {
       const ws = snapshot.wheels[i];
       const wm = vehicleVisual.wheelMeshes[i];
@@ -152,8 +175,10 @@ async function bootstrap() {
       frameDt,
       vehiclePos,
       vehicleQuat,
+      vehicleVel,
       snapshot.speedKmh,
-      (x, z) => map.getHeight(x, z)
+      (x, z) => map.getHeight(x, z),
+      activeTuning
     );
     desertRig.update(simTime, vehiclePos);
 
@@ -162,13 +187,14 @@ async function bootstrap() {
     if (hudTimer >= 0.08) {
       hudTimer = 0;
       speedEl.textContent = String(snapshot.speedKmh);
-      const sLabel = snapshot.surface.toUpperCase();
-      surfacePillEl.textContent = sLabel;
+      surfacePillEl.textContent = snapshot.surface.toUpperCase();
       surfacePillEl.className = `surface-pill ${snapshot.surface}`;
+      const airTag = snapshot.isAirborne ? ` · AIR ${snapshot.airTime.toFixed(1)}s` : '';
       telemetryEl.innerHTML = [
         `FPS: ${displayFps}`,
-        `Cam: ${cameraRig.label}`,
-        `Wheels: ${snapshot.groundedWheels}/4`,
+        `Cam: ${cameraRig.label} (${Math.round(camera.fov)}°)`,
+        `Wheels: ${snapshot.groundedWheels}/4${airTag}`,
+        `Slip: ${Math.abs(snapshot.slipAngleDeg)}° · Steer: ${Math.round((snapshot.steerAngle * 180) / Math.PI)}°`,
         `Pos: ${Math.round(vehiclePos.x)}, ${Math.round(vehiclePos.y)}, ${Math.round(vehiclePos.z)}`,
       ].join('<br />');
     }
@@ -181,6 +207,7 @@ async function bootstrap() {
   window.addEventListener('beforeunload', () => {
     window.removeEventListener('resize', onResize);
     input.dispose();
+    tuningPanel.dispose();
     vehicleVisual.dispose();
     desertRig.dispose();
     physics.dispose();
